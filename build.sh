@@ -172,8 +172,8 @@ endif()""",
 )
 replace_once(
     lua_path,
-    '/CC/s@gcc@${CMAKE_C_COMPILER}@',
-    '/CC/s@gcc@${DEPS_C_COMPILER}@',
+    '/^CC/s@gcc@${CMAKE_C_COMPILER}@',
+    '/^CC/s@gcc@${DEPS_C_COMPILER}@',
 )
 PY
 
