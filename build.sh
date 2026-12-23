@@ -116,9 +116,15 @@ build_neovim() {
 
   # Neovim's cross-build needs host-native LuaJIT, nvim and libnlua0
   # to generate metadata. Build those first for the FreeBSD host.
-  # Keep the already-built FreeBSD host tools; only reset Android target builds
-  # because their ABI/toolchain configuration changed.
-  rm -rf "$DEPS_BUILD" "$NVIM_BUILD"
+  # Reset the Android target cache once when its configuration changes.
+  # Keep partial downloads and completed dependency builds across retries.
+  local deps_config_stamp="$BUILD/android-deps-config"
+  local deps_config_key="nvim-v0.13.0|$ANDROID_NDK_HOME|$ABI|$MIN_API|puc-lua|freebsd-sed-v1"
+  if [[ ! -f "$deps_config_stamp" ]] || [[ "$(cat "$deps_config_stamp")" != "$deps_config_key" ]]; then
+    info "Resetting Android dependency cache for the corrected ABI/API configuration"
+    rm -rf "$DEPS_BUILD" "$NVIM_BUILD"
+    printf '%s\\n' "$deps_config_key" > "$deps_config_stamp"
+  fi
 
   step "Building host-side Neovim dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$HOST_DEPS_BUILD" -G Ninja \
