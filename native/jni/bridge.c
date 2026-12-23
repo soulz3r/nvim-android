@@ -17,6 +17,8 @@ extern char **environ;
 static JavaVM *java_vm;
 static jobject java_activity;
 static jmethodID on_nvim_data;
+static jmethodID on_nvim_exit;
+static volatile int stopping;
 
 static pid_t nvim_pid = -1;
 static int nvim_stdin = -1;
@@ -184,6 +186,12 @@ static void *read_nvim_output(void *unused) {
     (*env)->DeleteLocalRef(env, chunk);
   }
 
+  if (!stopping && java_activity != NULL && on_nvim_exit != NULL) {
+    (*env)->CallVoidMethod(env, java_activity, on_nvim_exit);
+    if ((*env)->ExceptionCheck(env)) {
+      (*env)->ExceptionClear(env);
+    }
+  }
   if (attached_here) {
     (void)(*java_vm)->DetachCurrentThread(java_vm);
   }
@@ -191,6 +199,7 @@ static void *read_nvim_output(void *unused) {
 }
 
 static void stop_nvim(void) {
+  stopping = 1;
   pthread_mutex_lock(&write_mutex);
   ui_attached = 0;
   ui_columns = 0;
@@ -218,6 +227,7 @@ static void stop_nvim(void) {
     }
     java_activity = NULL;
     on_nvim_data = NULL;
+    on_nvim_exit = NULL;
   }
 }
 
@@ -245,8 +255,9 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
 
   jclass activity_class = (*env)->GetObjectClass(env, activity);
   on_nvim_data = (*env)->GetMethodID(env, activity_class, "onNvimData", "([B)V");
+  on_nvim_exit = (*env)->GetMethodID(env, activity_class, "onNvimExit", "()V");
   (*env)->DeleteLocalRef(env, activity_class);
-  if (on_nvim_data == NULL) {
+  if (on_nvim_data == NULL || on_nvim_exit == NULL) {
     (*env)->ReleaseStringUTFChars(env, executable, exe);
     (*env)->ReleaseStringUTFChars(env, runtime, rtp);
     (*env)->ReleaseStringUTFChars(env, home_directory, home);
@@ -261,6 +272,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     return (*env)->NewStringUTF(env, "Could not retain Android activity");
   }
 
+  stopping = 0;
   (void)signal(SIGPIPE, SIG_IGN);
   int to_child[2] = {-1, -1};
   int from_child[2] = {-1, -1};
