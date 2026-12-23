@@ -5,18 +5,93 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
 public final class MainActivity extends Activity {
+    static {
+        System.loadLibrary("nvim_android");
+    }
+
+    private TextView status;
+
+    private native String nativeStart(String executable, String runtime);
+    private native void nativeStop();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        TextView message = new TextView(this);
-        message.setText("Neovim Android\n\nNative engine initializing...");
-        message.setTextSize(20);
-        message.setGravity(Gravity.CENTER);
+        status = new TextView(this);
+        status.setText("Preparing Neovim...");
+        status.setTextSize(18);
+        status.setTextColor(0xffd8dee9);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(24, 24, 24, 24);
+        status.setBackgroundColor(0xff171b22);
+        setContentView(status);
 
-        setContentView(message);
+        new Thread(() -> {
+            try {
+                File root = new File(getFilesDir(), "neovim");
+                copyAssetTree("neovim", root);
+
+                File executable = new File(root, "bin/nvim");
+                File runtime = new File(root, "runtime");
+
+                if (!executable.setExecutable(true, true) && !executable.canExecute()) {
+                    throw new IOException("Could not mark Neovim executable");
+                }
+
+                String result = nativeStart(
+                    executable.getAbsolutePath(),
+                    runtime.getAbsolutePath()
+                );
+
+                runOnUiThread(() -> status.setText(result));
+            } catch (Exception error) {
+                runOnUiThread(() -> status.setText(
+                    "Neovim startup failed:\n\n" + error.getMessage()
+                ));
+            }
+        }, "nvim-bootstrap").start();
+    }
+
+    private void copyAssetTree(String assetPath, File destination) throws IOException {
+        String[] children = getAssets().list(assetPath);
+
+        if (children == null || children.length == 0) {
+            File parent = destination.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                throw new IOException("Could not create " + parent);
+            }
+
+            try (InputStream input = getAssets().open(assetPath);
+                 FileOutputStream output = new FileOutputStream(destination)) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+            }
+            return;
+        }
+
+        if (!destination.exists() && !destination.mkdirs()) {
+            throw new IOException("Could not create " + destination);
+        }
+
+        for (String child : children) {
+            copyAssetTree(assetPath + "/" + child,
+                          new File(destination, child));
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        nativeStop();
+        super.onDestroy();
     }
 }
-
