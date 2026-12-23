@@ -3,44 +3,39 @@ package com.soulz3r.nvim;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.widget.Toast;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
 public final class MainActivity extends Activity {
-    static { System.loadLibrary("nvim_android"); }
-    private TextView status;
+    static {
+        System.loadLibrary("nvim_android");
+    }
+
     private NvimInputView inputView;
     private final Object nativeLock = new Object();
     private volatile boolean destroyed;
+    private volatile boolean nvimStarted;
+
     private native String nativeStart(String executable, String runtime);
+    private native boolean nativeUiAttach(int columns, int rows);
     private native boolean nativeInput(String input);
     private native void nativeStop();
 
-    @Override protected void onCreate(Bundle savedInstanceState) {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xff171b22);
-        status = new TextView(this);
-        status.setText("Preparing Neovim...");
-        status.setTextSize(15);
-        status.setTextColor(0xffd8dee9);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setPadding(20,12,20,12);
-        root.addView(status,new LinearLayout.LayoutParams(-1,-2));
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+
         inputView = new NvimInputView(this);
-        root.addView(inputView,new LinearLayout.LayoutParams(-1,0,1f));
-        setContentView(root);
+        setContentView(inputView);
         inputView.requestFocus();
         startNeovim();
     }
@@ -48,70 +43,118 @@ public final class MainActivity extends Activity {
     private void startNeovim() {
         new Thread(() -> {
             try {
-                File root = new File(getFilesDir(),"neovim");
-                File runtime = new File(root,"runtime");
-                copyAssetTree("neovim/runtime",runtime);
-                File executable = new File(getApplicationInfo().nativeLibraryDir,"libnvim.so");
-                if (!executable.canExecute())
-                    throw new IOException("Neovim executable is missing or not executable: "+executable);
+                File appRoot = new File(getFilesDir(), "neovim");
+                File runtime = new File(appRoot, "runtime");
+                copyAssetTree("neovim/runtime", runtime);
+
+                File executable = new File(
+                        getApplicationInfo().nativeLibraryDir, "libnvim.so");
+                if (!executable.canExecute()) {
+                    throw new IOException(
+                            "Neovim executable is missing or not executable: " + executable);
+                }
+
                 String result;
                 synchronized (nativeLock) {
-                    if (destroyed) return;
-                    result = nativeStart(executable.getAbsolutePath(),runtime.getAbsolutePath());
+                    if (destroyed) {
+                        return;
+                    }
+                    result = nativeStart(
+                            executable.getAbsolutePath(), runtime.getAbsolutePath());
                 }
+
                 runOnUiThread(() -> {
-                    if (destroyed) return;
-                    status.setText(result);
-                    if (result.startsWith("Neovim started.")) {
+                    if (destroyed) {
+                        return;
+                    }
+                    if ("Neovim process started".equals(result)) {
+                        nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
+                        inputView.setUiSizeSink(this::nativeUiAttach);
                         inputView.requestFocus();
                         showSystemKeyboard();
+                    } else {
+                        Toast.makeText(this, result, Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
-                    if (!destroyed)
-                        status.setText("Neovim startup failed:\n\n"+error.getMessage());
+                    if (!destroyed) {
+                        Toast.makeText(
+                                this,
+                                "Neovim startup failed: " + error.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
                 });
             }
-        },"nvim-bootstrap").start();
+        }, "nvim-bootstrap").start();
+    }
+
+    /** Invoked by the JNI output thread. NvimInputView posts parsing to the UI thread. */
+    @SuppressWarnings("unused")
+    private void onNvimData(byte[] data) {
+        if (!destroyed && inputView != null) {
+            inputView.onNvimData(data);
+        }
     }
 
     private void showSystemKeyboard() {
+        if (inputView == null) {
+            return;
+        }
         inputView.post(() -> {
-            InputMethodManager manager = (InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (manager != null) manager.showSoftInput(inputView,InputMethodManager.SHOW_IMPLICIT);
+            InputMethodManager manager = (InputMethodManager)
+                    getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (manager != null) {
+                manager.showSoftInput(inputView, InputMethodManager.SHOW_IMPLICIT);
+            }
         });
     }
 
-    @Override public void onWindowFocusChanged(boolean hasFocus) {
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && inputView != null) showSystemKeyboard();
-    }
-    @Override protected void onResume() {
-        super.onResume();
-        if (inputView != null) showSystemKeyboard();
+        if (hasFocus && nvimStarted) {
+            showSystemKeyboard();
+        }
     }
 
-    private void copyAssetTree(String assetPath,File destination) throws IOException {
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (nvimStarted) {
+            showSystemKeyboard();
+        }
+    }
+
+    private void copyAssetTree(String assetPath, File destination) throws IOException {
         String[] children = getAssets().list(assetPath);
         if (children == null || children.length == 0) {
             File parent = destination.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs())
-                throw new IOException("Could not create "+parent);
-            try (InputStream input=getAssets().open(assetPath);
-                 FileOutputStream output=new FileOutputStream(destination)) {
-                byte[] buffer=new byte[16384]; int count;
-                while ((count=input.read(buffer)) != -1) output.write(buffer,0,count);
+            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                throw new IOException("Could not create " + parent);
+            }
+            try (InputStream input = getAssets().open(assetPath);
+                 FileOutputStream output = new FileOutputStream(destination)) {
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
             }
             return;
         }
-        if (!destination.exists() && !destination.mkdirs())
-            throw new IOException("Could not create "+destination);
-        for (String child:children) copyAssetTree(assetPath+"/"+child,new File(destination,child));
+
+        if (!destination.exists() && !destination.mkdirs()) {
+            throw new IOException("Could not create " + destination);
+        }
+        for (String child : children) {
+            copyAssetTree(assetPath + "/" + child, new File(destination, child));
+        }
     }
 
-    @Override protected void onDestroy() {
+    @Override
+    protected void onDestroy() {
         destroyed = true;
         synchronized (nativeLock) {
             nativeStop();
