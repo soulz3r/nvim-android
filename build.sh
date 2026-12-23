@@ -20,6 +20,7 @@ HOST_DEPS_PREFIX="$HOST_DEPS_BUILD/usr"
 HOST_NVIM_BUILD="$BUILD/host-neovim"
 NVIM_BUILD="$BUILD/neovim"
 NDK_TOOLCHAIN_WRAPPER="$BUILD/android-ndk-toolchain.cmake"
+ANDROID_CLANG_WRAPPER="$BUILD/android-clang-arm64"
 BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
 AAPT2="$BUILD_TOOLS/aapt2"
@@ -85,14 +86,30 @@ prepare_ndk() {
   require_exec "$clang"
   "$clang" --version >/dev/null
   export ANDROID_NDK_HOME
-  # NDK CMake toolchains do not recognize FreeBSD as a host OS. The NDK
-  # binaries are Linux x86_64 and run through FreeBSD's Linuxulator, so
-  # preseed the host tag before including Google's toolchain file.
+  mkdir -p "$BUILD"
+
+  # NDK CMake toolchains do not recognize FreeBSD as a host OS. Select the
+  # Linux x86_64 NDK tools for Linuxulator, and pin the actual Android ABI/API.
   cat > "$NDK_TOOLCHAIN_WRAPPER" <<EOF
 set(ANDROID_HOST_TAG "linux-x86_64")
+set(CMAKE_ANDROID_NDK "$ANDROID_NDK_HOME")
+set(CMAKE_ANDROID_ARCH_ABI "$ABI")
+set(CMAKE_SYSTEM_VERSION "$MIN_API")
+set(ANDROID_ABI "$ABI")
+set(ANDROID_PLATFORM "android-$MIN_API")
 include("$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake")
 EOF
-  info "NDK compiler is executable under Linuxulator (linux-x86_64 host tools)"
+
+  # CMake's NDK toolchain adds target flags for CMake-built projects. Neovim's
+  # bundled PUC Lua Makefile build does not consume those CMake flags, so give
+  # it a compiler wrapper that always targets Android ARM64.
+  cat > "$ANDROID_CLANG_WRAPPER" <<EOF
+#!/bin/sh
+exec "$clang" --target=aarch64-linux-android$MIN_API --sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" "\$@"
+EOF
+  chmod 755 "$ANDROID_CLANG_WRAPPER"
+
+  info "NDK compiler is executable under Linuxulator (Android arm64-v8a, API $MIN_API)"
 }
 
 build_neovim() {
@@ -123,16 +140,19 @@ build_neovim() {
   step "Building Android ARM64 dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$DEPS_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DANDROID_ABI="$ABI" \
-    -DANDROID_PLATFORM="android-$MIN_API" \
+    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
+    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
+    -DCMAKE_C_COMPILER="$ANDROID_CLANG_WRAPPER" \
+    -DUSE_BUNDLED_LUAJIT=OFF \
+    -DUSE_BUNDLED_LUA=ON \
     -DCMAKE_BUILD_TYPE=Release
   cmake --build "$DEPS_BUILD"
 
   step "Building Android ARM64 Neovim"
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DANDROID_ABI="$ABI" \
-    -DANDROID_PLATFORM="android-$MIN_API" \
+    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
+    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
     -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
@@ -150,8 +170,8 @@ build_bridge() {
   step "Building JNI bridge"
   cmake -S "$ROOT/native" -B "$BUILD/native" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN_WRAPPER" \
-    -DANDROID_ABI="$ABI" \
-    -DANDROID_PLATFORM="android-$MIN_API" \
+    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
+    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release
   cmake --build "$BUILD/native"
   require_file "$BUILD/native/libnvim_android.so"
