@@ -25,6 +25,8 @@ public final class MainActivity extends Activity {
     private native String nativeStart(String executable, String runtime, String homeDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
     private native boolean nativeInput(String input);
+    private native boolean nativeMouse(String button, String action, String modifiers,
+                                       int grid, int row, int column);
     private native void nativeStop();
 
     @Override
@@ -86,6 +88,7 @@ public final class MainActivity extends Activity {
                         nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
                         inputView.setUiSizeSink(this::nativeUiAttach);
+                        inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
                         showSystemKeyboard();
                     } else {
