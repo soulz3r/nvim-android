@@ -1,19 +1,25 @@
 # Neovim Android
 
-A minimal native Android host for Neovim. The 0.0.1 milestone packages Neovim 0.13.0 for arm64-v8a, launches it with `--embed`, and verifies a MessagePack-RPC connection from a JNI C bridge.
+A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`, launches the real Neovim executable as an embedded process, attaches an Android UI through Neovim's MessagePack-RPC `ext_linegrid` protocol, and forwards Android IME and hardware-key input to `nvim_input()`.
 
-## Current scope
+## Current implementation
 
-- Fetches the pinned Neovim v0.13.0 source.
-- Builds host-side Neovim generators, then cross-compiles Neovim and its bundled dependencies for Android ARM64.
-- Packages the Neovim executable and runtime inside the APK.
-- Starts Neovim with `--embed` and connects through MessagePack RPC.
-- Opens the Android system keyboard automatically when the app starts or regains focus.
-- Uses an Android input connection for soft-keyboard text and composition, and maps physical keyboard keys to Neovim key notation.
-- Sends input using the `nvim_input` RPC method. The native bridge drains RPC replies so the pipe cannot fill before the grid renderer exists.
-- Builds, aligns, signs and verifies the APK, then starts a download server.
+- Builds and packages the pinned Neovim v0.13.0 executable and runtime for Android ARM64.
+- Starts Neovim with `--embed -u NONE -i NONE`. With no file argument, Neovim displays its own built-in intro/splash screen.
+- Attaches an Android UI with `nvim_ui_attach()` and `ext_linegrid`.
+- Reads the MessagePack-RPC output stream on a native reader thread and forwards data to the Java UI.
+- Decodes incremental MessagePack-RPC messages and renders Neovim grid updates with Android Canvas.
+- Handles the core line-grid events: grid resize, clear, line updates, scroll, cursor movement, default colors and highlight attributes.
+- Sends soft-keyboard text, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
+- Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
+- Requests the Android system keyboard on startup, focus regain and resume.
+- Builds, aligns, signs and verifies the APK, then starts a local HTTP download server.
 
-The current screen is an input/bootstrap surface, not the final editor. It does not yet render Neovim's screen grid. Android or the active input method can still dismiss the keyboard; tapping the input surface, resuming the app, or regaining window focus requests it again.
+## Current UI scope
+
+This is a real embedded Neovim UI, not a terminal emulator and not a screenshot of the splash screen. Neovim owns the editor state and emits screen-grid events; Android draws those cells.
+
+The first renderer supports a single grid with RGB colors and basic text attributes. Multigrid windows, floating windows, mouse events, full cursor-shape/blink behavior, command-line UI extensions, clipboard integration, Android document-picker integration and persistent user configuration are follow-up features. The current process starts with `-u NONE`, so it uses Neovim's built-in defaults rather than importing a desktop configuration.
 
 ## Host requirements
 
@@ -25,16 +31,16 @@ The script downloads Android NDK r27c on its first run. `ANDROID_HOME`, `ANDROID
 
 ## Build
 
-From the repository root, run:
+From the repository root:
 
 ```sh
 chmod +x build.sh
 ./build.sh
 ```
 
-The first build downloads the NDK and Neovim source and compiles Neovim's dependencies. It requires network access and can take a while.
+The first build downloads the NDK and Neovim source and compiles Neovim's dependencies. It requires network access and can take a while. Existing build caches are retained between retries unless the Android dependency configuration changes.
 
-When successful, it serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.1.apk`. Press Ctrl+C in the server terminal to stop it.
+When successful, the script serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.1.apk`. Press Ctrl+C in the server terminal to stop it.
 
 ## Android compatibility
 
@@ -42,13 +48,13 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 
 ## Architecture
 
-- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, startup and keyboard visibility.
-- `src/com/soulz3r/nvim/NvimInputView.java`: Android IME input connection and physical-key mapping.
-- `native/jni/bridge.c`: starts/stops Neovim, performs the RPC handshake, sends `nvim_input` requests and drains replies.
+- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, RPC output callback and keyboard visibility.
+- `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer and Android IME/key mapping.
+- `native/jni/bridge.c`: starts/stops Neovim, streams RPC output to Java, sends `nvim_ui_attach`, resize and `nvim_input` requests.
 - `native/CMakeLists.txt`: Android NDK build for the JNI library.
 - `scripts/fetch-neovim.sh`: fetches the pinned upstream release.
-- `build.sh`: native build, APK packaging, signing and local HTTP server.
+- `build.sh`: host and Android builds, APK packaging, signing and local HTTP server.
 
-## Validation status
+## Validation
 
-The keyboard integration is implemented but has not yet been compiled on the user's FreeBSD host or tested with the phone's active Android IME. The Neovim cross-build and Android executable launch path also remain unverified. The final grid renderer is a separate milestone.
+The Neovim executable and original keyboard/input bootstrap were built and launched on the user's Android device. The new `ext_linegrid` renderer and streaming JNI bridge are source-complete but still require a fresh APK build and on-device testing. They have not been represented as device-verified.
