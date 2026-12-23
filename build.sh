@@ -169,13 +169,15 @@ build_neovim() {
   # an explicit empty backup suffix; Lua also needs our Android-target wrapper.
   python3 - "$NVIM_SRC/cmake/Deps.cmake" \
     "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" \
-    "$NVIM_SRC/cmake.deps/cmake/BuildLuv.cmake" <<'PY'
+    "$NVIM_SRC/cmake.deps/cmake/BuildLuv.cmake" \
+    "$NVIM_SRC/src/nvim/CMakeLists.txt" <<'PY'
 from pathlib import Path
 import sys
 
 deps_path = Path(sys.argv[1])
 lua_path = Path(sys.argv[2])
 luv_path = Path(sys.argv[3])
+nvim_path = Path(sys.argv[4])
 
 def replace_once(path: Path, old: str, new: str) -> None:
     content = path.read_text()
@@ -198,6 +200,20 @@ replace_once(
     '/^CC/s@gcc@${CMAKE_C_COMPILER}@',
     '/^CC/s@gcc@${DEPS_C_COMPILER}@',
 )
+# The Android cross-build already receives a host-native nlua0 module via
+# NLUA0_HOST_PRG. The target-side module is not used for code generation and
+# cannot link against Lua symbols in the executable under Android's strict
+# shared-library linker flags, so do not put it in the default build graph.
+replace_once(
+    nvim_path,
+    "add_library(nlua0 MODULE)",
+    """if(ANDROID)
+  add_library(nlua0 MODULE EXCLUDE_FROM_ALL)
+else()
+  add_library(nlua0 MODULE)
+endif()""",
+)
+
 replace_once(
     luv_path,
     "list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})",
