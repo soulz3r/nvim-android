@@ -160,7 +160,9 @@ def replace_once(path: Path, old: str, new: str) -> None:
 replace_once(
     deps_path,
     'set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")',
-    'if(NOT DEPS_C_COMPILER)\\n  set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")\\nendif()',
+    """if(NOT DEPS_C_COMPILER)
+  set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")
+endif()""",
 )
 replace_once(
     lua_path,
