@@ -317,7 +317,8 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   }
 
   char *const argv[] = {
-    (char *)exe, (char *)"--embed", NULL
+    (char *)exe, (char *)"--embed",
+    (char *)"--cmd", (char *)"set mouse=a", NULL
   };
   if (setenv("VIMRUNTIME", rtp, 1) != 0
       || setenv("HOME", home, 1) != 0) {
@@ -508,6 +509,59 @@ Java_com_soulz3r_nvim_MainActivity_nativeInput(
 
   free(message);
   free(utf8);
+  return result == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_soulz3r_nvim_MainActivity_nativeMouse(
+    JNIEnv *env, jobject activity, jstring button, jstring action,
+    jstring modifiers, jint grid, jint row, jint column) {
+  (void)activity;
+  const char *button_text = (*env)->GetStringUTFChars(env, button, NULL);
+  const char *action_text = (*env)->GetStringUTFChars(env, action, NULL);
+  const char *modifier_text = (*env)->GetStringUTFChars(env, modifiers, NULL);
+  if (button_text == NULL || action_text == NULL || modifier_text == NULL) {
+    if (button_text != NULL) {
+      (*env)->ReleaseStringUTFChars(env, button, button_text);
+    }
+    if (action_text != NULL) {
+      (*env)->ReleaseStringUTFChars(env, action, action_text);
+    }
+    if (modifier_text != NULL) {
+      (*env)->ReleaseStringUTFChars(env, modifiers, modifier_text);
+    }
+    return JNI_FALSE;
+  }
+
+  unsigned char message[256];
+  size_t p = 0;
+  message[p++] = 0x94;
+  message[p++] = 0x00;
+  message[p++] = 0xce;
+  size_t id_offset = p;
+  p += 4;
+  p += pack_string(message + p, "nvim_input_mouse", 16);
+  message[p++] = 0x96;
+  p += pack_string(message + p, button_text, strlen(button_text));
+  p += pack_string(message + p, action_text, strlen(action_text));
+  p += pack_string(message + p, modifier_text, strlen(modifier_text));
+  p += pack_uint(message + p, (uint32_t)grid);
+  p += pack_uint(message + p, (uint32_t)row);
+  p += pack_uint(message + p, (uint32_t)column);
+
+  pthread_mutex_lock(&write_mutex);
+  uint32_t request_id = next_request_id++;
+  message[id_offset] = (unsigned char)(request_id >> 24);
+  message[id_offset + 1] = (unsigned char)(request_id >> 16);
+  message[id_offset + 2] = (unsigned char)(request_id >> 8);
+  message[id_offset + 3] = (unsigned char)request_id;
+  int result = nvim_stdin >= 0 && ui_attached
+      ? write_all(nvim_stdin, message, p) : -1;
+  pthread_mutex_unlock(&write_mutex);
+
+  (*env)->ReleaseStringUTFChars(env, button, button_text);
+  (*env)->ReleaseStringUTFChars(env, action, action_text);
+  (*env)->ReleaseStringUTFChars(env, modifiers, modifier_text);
   return result == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
