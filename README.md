@@ -36,6 +36,10 @@ The first build downloads the NDK and Neovim source and compiles Neovim's depend
 
 When successful, it serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.1.apk`. Press Ctrl+C in the server terminal to stop it.
 
+## Android compatibility
+
+The minimum supported Android version is Android 9 (API 28). The native runtime uses `posix_spawn`, which is available from API 28; this also covers libuv's `getifaddrs` requirement (API 24). The target SDK remains API 36.
+
 ## Architecture
 
 - `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, startup and keyboard visibility.
