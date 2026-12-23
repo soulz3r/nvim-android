@@ -223,17 +223,22 @@ static void stop_nvim(void) {
 
 JNIEXPORT jstring JNICALL
 Java_com_soulz3r_nvim_MainActivity_nativeStart(
-    JNIEnv *env, jobject activity, jstring executable, jstring runtime) {
+    JNIEnv *env, jobject activity, jstring executable, jstring runtime,
+    jstring home_directory) {
   stop_nvim();
 
   const char *exe = (*env)->GetStringUTFChars(env, executable, NULL);
   const char *rtp = (*env)->GetStringUTFChars(env, runtime, NULL);
-  if (exe == NULL || rtp == NULL) {
+  const char *home = (*env)->GetStringUTFChars(env, home_directory, NULL);
+  if (exe == NULL || rtp == NULL || home == NULL) {
     if (exe != NULL) {
       (*env)->ReleaseStringUTFChars(env, executable, exe);
     }
     if (rtp != NULL) {
       (*env)->ReleaseStringUTFChars(env, runtime, rtp);
+    }
+    if (home != NULL) {
+      (*env)->ReleaseStringUTFChars(env, home_directory, home);
     }
     return (*env)->NewStringUTF(env, "Could not read Neovim paths");
   }
@@ -244,6 +249,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   if (on_nvim_data == NULL) {
     (*env)->ReleaseStringUTFChars(env, executable, exe);
     (*env)->ReleaseStringUTFChars(env, runtime, rtp);
+    (*env)->ReleaseStringUTFChars(env, home_directory, home);
     return (*env)->NewStringUTF(env, "Missing Android Neovim data callback");
   }
   java_activity = (*env)->NewGlobalRef(env, activity);
@@ -251,6 +257,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     on_nvim_data = NULL;
     (*env)->ReleaseStringUTFChars(env, executable, exe);
     (*env)->ReleaseStringUTFChars(env, runtime, rtp);
+    (*env)->ReleaseStringUTFChars(env, home_directory, home);
     return (*env)->NewStringUTF(env, "Could not retain Android activity");
   }
 
@@ -298,11 +305,25 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   }
 
   char *const argv[] = {
-    (char *)exe, (char *)"--embed", (char *)"-u", (char *)"NONE",
-    (char *)"-i", (char *)"NONE", NULL
+    (char *)exe, (char *)"--embed", NULL
   };
-  if (setenv("VIMRUNTIME", rtp, 1) != 0) {
+  if (setenv("VIMRUNTIME", rtp, 1) != 0
+      || setenv("HOME", home, 1) != 0
+) {
     error = errno;
+    goto fail;
+  }
+  char xdg_path[4096];
+  if (snprintf(xdg_path, sizeof(xdg_path), "%s/.config", home) >= (int)sizeof(xdg_path)
+      || setenv("XDG_CONFIG_HOME", xdg_path, 1) != 0
+      || snprintf(xdg_path, sizeof(xdg_path), "%s/.local/share", home) >= (int)sizeof(xdg_path)
+      || setenv("XDG_DATA_HOME", xdg_path, 1) != 0
+      || snprintf(xdg_path, sizeof(xdg_path), "%s/.local/state", home) >= (int)sizeof(xdg_path)
+      || setenv("XDG_STATE_HOME", xdg_path, 1) != 0
+      || snprintf(xdg_path, sizeof(xdg_path), "%s/.cache", home) >= (int)sizeof(xdg_path)
+      || setenv("XDG_CACHE_HOME", xdg_path, 1) != 0
+      || chdir(home) != 0) {
+    error = errno != 0 ? errno : ENAMETOOLONG;
     goto fail;
   }
   error = posix_spawn(&nvim_pid, exe, &actions, NULL, argv, environ);
@@ -331,6 +352,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
 
   (*env)->ReleaseStringUTFChars(env, executable, exe);
   (*env)->ReleaseStringUTFChars(env, runtime, rtp);
+  (*env)->ReleaseStringUTFChars(env, home_directory, home);
   return (*env)->NewStringUTF(env, "Neovim process started");
 fail:
   if (actions_ready) {
@@ -343,6 +365,7 @@ fail:
   stop_nvim();
   (*env)->ReleaseStringUTFChars(env, executable, exe);
   (*env)->ReleaseStringUTFChars(env, runtime, rtp);
+  (*env)->ReleaseStringUTFChars(env, home_directory, home);
   char message[160];
   (void)snprintf(message, sizeof(message),
                  "Neovim startup failed (%d): %s", error, strerror(error));
