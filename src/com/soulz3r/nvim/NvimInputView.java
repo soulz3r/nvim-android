@@ -109,11 +109,15 @@ public final class NvimInputView extends View {
         return false;
     }
     private String withModifiers(KeyEvent event,String key) {
+        if (!event.isCtrlPressed() && !event.isAltPressed() && !event.isShiftPressed())
+            return key;
+        String inner = key.startsWith("<") && key.endsWith(">")
+                ? key.substring(1,key.length()-1) : key;
         StringBuilder out=new StringBuilder("<");
         if(event.isCtrlPressed()) out.append("C-");
         if(event.isAltPressed()) out.append("A-");
         if(event.isShiftPressed()) out.append("S-");
-        return out.append(key).append(">").toString();
+        return out.append(inner).append(">").toString();
     }
     private String specialKey(int code) {
         switch(code) {
