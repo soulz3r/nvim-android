@@ -131,11 +131,15 @@ build_neovim() {
     -DCMAKE_BUILD_TYPE=Release
   cmake --build "$HOST_DEPS_BUILD"
   require_file "$HOST_DEPS_PREFIX/bin/luajit"
+  require_file "$HOST_DEPS_PREFIX/include/luv/luv.h"
+  require_file "$HOST_DEPS_PREFIX/lib/libluv.a"
 
   step "Building host-side Neovim generators"
   cmake -S "$NVIM_SRC" -B "$HOST_NVIM_BUILD" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$HOST_DEPS_PREFIX" \
+    -DLUV_INCLUDE_DIR="$HOST_DEPS_PREFIX/include" \
+    -DLUV_LIBRARY="$HOST_DEPS_PREFIX/lib/libluv.a" \
     -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
     -DLUA_GEN_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
     -DUSE_BUNDLED_LUAROCKS=ON
@@ -248,6 +252,8 @@ PY
   require_file "$DEPS_PREFIX/lib/liblua.a"
   require_file "$DEPS_PREFIX/include/uv.h"
   require_file "$DEPS_PREFIX/lib/libuv.a"
+  require_file "$DEPS_PREFIX/include/luv/luv.h"
+  require_file "$DEPS_PREFIX/lib/libluv.a"
 
   step "Building Android ARM64 Neovim"
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
@@ -256,6 +262,8 @@ PY
     -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+    -DLUV_INCLUDE_DIR="$DEPS_PREFIX/include" \
+    -DLUV_LIBRARY="$DEPS_PREFIX/lib/libluv.a" \
     -DENABLE_LIBINTL=OFF \
     -DPREFER_LUA=ON \
     -DLUA_INCLUDE_DIR="$DEPS_PREFIX/include" \
