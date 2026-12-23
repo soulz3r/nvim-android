@@ -51,7 +51,7 @@ require_exec() { [[ -x "$1" ]] || die "Missing executable: $1"; }
 
 check_host() {
   step "Checking build host"
-  for cmd in git cmake ninja javac java keytool zip unzip fetch python3 sha256 awk du; do require_cmd "$cmd"; done
+  for cmd in git cmake ninja gmake curl javac java keytool zip unzip fetch python3 sha256 awk du; do require_cmd "$cmd"; done
   require_file "$ANDROID_JAR"
   require_file "$D8_JAR"
   require_file "$APKSIGNER"
