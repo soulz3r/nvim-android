@@ -17,6 +17,8 @@ public final class MainActivity extends Activity {
     static { System.loadLibrary("nvim_android"); }
     private TextView status;
     private NvimInputView inputView;
+    private final Object nativeLock = new Object();
+    private volatile boolean destroyed;
     private native String nativeStart(String executable, String runtime);
     private native boolean nativeInput(String input);
     private native void nativeStop();
@@ -53,8 +55,13 @@ public final class MainActivity extends Activity {
                 File executable = new File(getApplicationInfo().nativeLibraryDir,"libnvim.so");
                 if (!executable.canExecute())
                     throw new IOException("Neovim executable is missing or not executable: "+executable);
-                String result = nativeStart(executable.getAbsolutePath(),runtime.getAbsolutePath());
+                String result;
+                synchronized (nativeLock) {
+                    if (destroyed) return;
+                    result = nativeStart(executable.getAbsolutePath(),runtime.getAbsolutePath());
+                }
                 runOnUiThread(() -> {
+                    if (destroyed) return;
                     status.setText(result);
                     if (result.startsWith("Neovim started.")) {
                         inputView.requestFocus();
@@ -62,7 +69,10 @@ public final class MainActivity extends Activity {
                     }
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> status.setText("Neovim startup failed:\n\n"+error.getMessage()));
+                runOnUiThread(() -> {
+                    if (!destroyed)
+                        status.setText("Neovim startup failed:\n\n"+error.getMessage());
+                });
             }
         },"nvim-bootstrap").start();
     }
@@ -102,7 +112,10 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        nativeStop();
+        destroyed = true;
+        synchronized (nativeLock) {
+            nativeStop();
+        }
         super.onDestroy();
     }
 }
