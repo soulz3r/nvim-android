@@ -187,13 +187,17 @@ Java_com_soulz3r_nvim_MainActivity_nativeInput(JNIEnv *env,jobject activity,jstr
   if (!msg) { free(text); return JNI_FALSE; }
   size_t p = 0;
   msg[p++] = 0x94; msg[p++] = 0x00;
-  uint32_t id = next_request_id++;
-  msg[p++] = 0xce; msg[p++] = (unsigned char)(id >> 24);
-  msg[p++] = (unsigned char)(id >> 16); msg[p++] = (unsigned char)(id >> 8);
-  msg[p++] = (unsigned char)id;
+  msg[p++] = 0xce;
+  size_t id_offset = p;
+  p += 4;
   msg[p++] = 0xaa; memcpy(msg+p,"nvim_input",10); p += 10;
   msg[p++] = 0x91; p += pack_string(msg+p,text,text_n);
   pthread_mutex_lock(&write_mutex);
+  uint32_t id = next_request_id++;
+  msg[id_offset] = (unsigned char)(id >> 24);
+  msg[id_offset + 1] = (unsigned char)(id >> 16);
+  msg[id_offset + 2] = (unsigned char)(id >> 8);
+  msg[id_offset + 3] = (unsigned char)id;
   int result = nvim_stdin >= 0 ? write_all(nvim_stdin,msg,p) : -1;
   pthread_mutex_unlock(&write_mutex);
   free(msg); free(text);
