@@ -184,6 +184,7 @@ replace_once(
     """list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})
 list(APPEND LUV_CMAKE_ARGS
   -D LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
+  -D LUA_LIBRARY=${DEPS_INSTALL_DIR}/lib/liblua.a
   -D LUA_LIBRARIES=${DEPS_INSTALL_DIR}/lib/liblua.a)""",
 )
 
@@ -255,6 +256,10 @@ PY
     -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+    -DPREFER_LUA=ON \
+    -DLUA_INCLUDE_DIR="$DEPS_PREFIX/include" \
+    -DLUA_LIBRARY="$DEPS_PREFIX/lib/liblua.a" \
+    -DLUA_LIBRARIES="$DEPS_PREFIX/lib/liblua.a" \
     -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
     -DLUA_GEN_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
     -DNLUA0_HOST_PRG="$HOST_NVIM_BUILD/lib/libnlua0.so" \
