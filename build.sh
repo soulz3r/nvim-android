@@ -179,11 +179,11 @@ replace_once(
 )
 replace_once(
     luv_path,
-    """    list(APPEND LUV_CMAKE_ARGS -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR})""",
-    """    list(APPEND LUV_CMAKE_ARGS
-      -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR}
-      -D LIBUV_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
-      -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a)""",
+    """  list(APPEND LUV_CMAKE_ARGS -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR})""",
+    """  list(APPEND LUV_CMAKE_ARGS
+    -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR}
+    -D LIBUV_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
+    -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a)""",
 )
 PY
 
