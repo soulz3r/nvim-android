@@ -39,7 +39,6 @@ public final class MainActivity extends Activity {
         status.setPadding(20,12,20,12);
         root.addView(status,new LinearLayout.LayoutParams(-1,-2));
         inputView = new NvimInputView(this);
-        inputView.setInputSink(this::nativeInput);
         root.addView(inputView,new LinearLayout.LayoutParams(-1,0,1f));
         setContentView(root);
         inputView.requestFocus();
@@ -64,6 +63,7 @@ public final class MainActivity extends Activity {
                     if (destroyed) return;
                     status.setText(result);
                     if (result.startsWith("Neovim started.")) {
+                        inputView.setInputSink(this::nativeInput);
                         inputView.requestFocus();
                         showSystemKeyboard();
                     }
