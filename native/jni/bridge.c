@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,7 @@ static JavaVM *java_vm;
 static jobject java_activity;
 static jmethodID on_nvim_data;
 static jmethodID on_nvim_exit;
-static volatile int stopping;
+static atomic_int stopping = ATOMIC_VAR_INIT(1);
 
 static pid_t nvim_pid = -1;
 static int nvim_stdin = -1;
@@ -186,7 +187,7 @@ static void *read_nvim_output(void *unused) {
     (*env)->DeleteLocalRef(env, chunk);
   }
 
-  if (!stopping && java_activity != NULL && on_nvim_exit != NULL) {
+  if (atomic_load(&stopping) == 0 && java_activity != NULL && on_nvim_exit != NULL) {
     (*env)->CallVoidMethod(env, java_activity, on_nvim_exit);
     if ((*env)->ExceptionCheck(env)) {
       (*env)->ExceptionClear(env);
@@ -199,7 +200,7 @@ static void *read_nvim_output(void *unused) {
 }
 
 static void stop_nvim(void) {
-  stopping = 1;
+  atomic_store(&stopping, 1);
   pthread_mutex_lock(&write_mutex);
   ui_attached = 0;
   ui_columns = 0;
@@ -272,7 +273,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     return (*env)->NewStringUTF(env, "Could not retain Android activity");
   }
 
-  stopping = 0;
+  atomic_store(&stopping, 0);
   (void)signal(SIGPIPE, SIG_IGN);
   int to_child[2] = {-1, -1};
   int from_child[2] = {-1, -1};
