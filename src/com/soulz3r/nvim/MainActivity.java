@@ -113,6 +113,19 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Called when Neovim exits, for example after :q or :qa. */
+    @SuppressWarnings("unused")
+    private void onNvimExit() {
+        if (!destroyed) {
+            runOnUiThread(() -> {
+                if (!destroyed) {
+                    nvimStarted = false;
+                    finish();
+                }
+            });
+        }
+    }
+
     private void showSystemKeyboard() {
         if (inputView == null) {
             return;
