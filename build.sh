@@ -15,6 +15,9 @@ BUILD="$ROOT/build"
 NVIM_SRC="$ROOT/third_party/neovim"
 DEPS_BUILD="$NVIM_SRC/.deps"
 DEPS_PREFIX="$DEPS_BUILD/usr"
+HOST_DEPS_BUILD="$BUILD/host-deps"
+HOST_DEPS_PREFIX="$HOST_DEPS_BUILD/usr"
+HOST_NVIM_BUILD="$BUILD/host-neovim"
 NVIM_BUILD="$BUILD/neovim"
 BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
@@ -85,25 +88,50 @@ prepare_ndk() {
 }
 
 build_neovim() {
-  step "Cross-compiling Neovim and bundled dependencies"
+  step "Building host generators and cross-compiling Neovim"
   local toolchain="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
-  rm -rf "$DEPS_BUILD" "$NVIM_BUILD" "$NVIM_PREFIX"
 
+  # Neovim's cross-build needs host-native LuaJIT, nvim and libnlua0
+  # to generate metadata. Build those first for the FreeBSD host.
+  rm -rf "$HOST_DEPS_BUILD" "$HOST_NVIM_BUILD" "$DEPS_BUILD" "$NVIM_BUILD"
+
+  step "Building host-side Neovim dependencies"
+  cmake -S "$NVIM_SRC/cmake.deps" -B "$HOST_DEPS_BUILD" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$HOST_DEPS_BUILD"
+  require_file "$HOST_DEPS_PREFIX/bin/luajit"
+
+  step "Building host-side Neovim generators"
+  cmake -S "$NVIM_SRC" -B "$HOST_NVIM_BUILD" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$HOST_DEPS_PREFIX" \
+    -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
+    -DLUA_GEN_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
+    -DUSE_BUNDLED_LUAROCKS=ON
+  cmake --build "$HOST_NVIM_BUILD"
+  require_file "$HOST_NVIM_BUILD/bin/nvim"
+  require_file "$HOST_NVIM_BUILD/lib/libnlua0.so"
+
+  step "Building Android ARM64 dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$DEPS_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM="android-$MIN_API" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX"
+    -DCMAKE_BUILD_TYPE=Release
   cmake --build "$DEPS_BUILD"
 
+  step "Building Android ARM64 Neovim"
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
-    -DCMAKE_INSTALL_PREFIX="$NVIM_PREFIX"
+    -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
+    -DLUA_GEN_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
+    -DNLUA0_HOST_PRG="$HOST_NVIM_BUILD/lib/libnlua0.so" \
+    -DNVIM_HOST_PRG="$HOST_NVIM_BUILD/bin/nvim" \
+    -DCOMPILE_LUA=OFF
   cmake --build "$NVIM_BUILD"
 
   require_file "$NVIM_BUILD/bin/nvim"
