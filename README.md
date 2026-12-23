@@ -7,8 +7,8 @@ A minimal native Android host for Neovim. The first milestone packages Neovim 0.
 - Fetches the pinned Neovim v0.13.0 source.
 - Cross-compiles Neovim and its bundled dependencies for Android ARM64.
 - Builds a small JNI library in C.
-- Packages the Neovim executable and runtime into the APK.
-- Starts nvim --embed from the app's private files directory.
+- Packages the Neovim PIE executable as libnvim.so in the APK native-library directory and the runtime as assets.
+- Starts nvim --embed from Android's APK-extracted native-library directory (app-private writable files are not used for executable code).
 - Sends nvim_get_api_info and checks the MessagePack-RPC response.
 - Builds, aligns, signs and verifies the APK, then starts a download server.
 

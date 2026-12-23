@@ -16,7 +16,6 @@ NVIM_SRC="$ROOT/third_party/neovim"
 DEPS_BUILD="$NVIM_SRC/.deps"
 DEPS_PREFIX="$DEPS_BUILD/usr"
 NVIM_BUILD="$BUILD/neovim"
-NVIM_PREFIX="$BUILD/neovim-install"
 BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
 AAPT2="$BUILD_TOOLS/aapt2"
@@ -96,7 +95,7 @@ build_neovim() {
     -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX"
-  cmake --build "$DEPS_BUILD" --target install
+  cmake --build "$DEPS_BUILD"
 
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
@@ -105,10 +104,10 @@ build_neovim() {
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
     -DCMAKE_INSTALL_PREFIX="$NVIM_PREFIX"
-  cmake --build "$NVIM_BUILD" --target install
+  cmake --build "$NVIM_BUILD"
 
-  require_file "$NVIM_PREFIX/bin/nvim"
-  require_file "$NVIM_PREFIX/share/nvim/runtime/doc/help.txt"
+  require_file "$NVIM_BUILD/bin/nvim"
+  require_file "$NVIM_SRC/runtime/doc/help.txt"
 }
 
 build_bridge() {
@@ -125,11 +124,11 @@ build_bridge() {
 prepare_assets() {
   step "Preparing application assets"
   rm -rf "$ASSETS" "$APK_EXTRA"
-  mkdir -p "$ASSETS/neovim/bin" "$APK_EXTRA/lib/$ABI"
-  cp "$NVIM_PREFIX/bin/nvim" "$ASSETS/neovim/bin/nvim"
-  cp -R "$NVIM_PREFIX/share/nvim/runtime" "$ASSETS/neovim/runtime"
+  mkdir -p "$ASSETS/neovim" "$APK_EXTRA/lib/$ABI"
+  cp -R "$NVIM_SRC/runtime" "$ASSETS/neovim/runtime"
+  cp "$NVIM_BUILD/bin/nvim" "$APK_EXTRA/lib/$ABI/libnvim.so"
   cp "$BUILD/native/libnvim_android.so" "$APK_EXTRA/lib/$ABI/"
-  chmod 755 "$ASSETS/neovim/bin/nvim"
+  chmod 755 "$APK_EXTRA/lib/$ABI/libnvim.so"
 }
 
 compile_java() {

@@ -69,7 +69,6 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
 
   if ((error = posix_spawn_file_actions_adddup2(&actions, to_child[0], STDIN_FILENO)) != 0) goto fail;
   if ((error = posix_spawn_file_actions_adddup2(&actions, from_child[1], STDOUT_FILENO)) != 0) goto fail;
-  if ((error = posix_spawn_file_actions_adddup2(&actions, from_child[1], STDERR_FILENO)) != 0) goto fail;
   (void)posix_spawn_file_actions_addclose(&actions, to_child[0]);
   (void)posix_spawn_file_actions_addclose(&actions, to_child[1]);
   (void)posix_spawn_file_actions_addclose(&actions, from_child[0]);

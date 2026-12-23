@@ -36,13 +36,19 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File root = new File(getFilesDir(), "neovim");
-                copyAssetTree("neovim", root);
-
-                File executable = new File(root, "bin/nvim");
                 File runtime = new File(root, "runtime");
+                copyAssetTree("neovim/runtime", runtime);
 
-                if (!executable.setExecutable(true, true) && !executable.canExecute()) {
-                    throw new IOException("Could not mark Neovim executable");
+                // Android only permits app-launched executables from APK-extracted
+                // nativeLibraryDir on modern target SDKs. libnvim.so is the
+                // Neovim PIE executable, packaged beside our JNI shared library.
+                File executable = new File(
+                    getApplicationInfo().nativeLibraryDir,
+                    "libnvim.so"
+                );
+                if (!executable.canExecute()) {
+                    throw new IOException("Neovim executable is missing or not executable: "
+                        + executable);
                 }
 
                 String result = nativeStart(
