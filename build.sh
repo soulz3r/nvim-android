@@ -159,11 +159,12 @@ luv_path = Path(sys.argv[3])
 
 def replace_once(path: Path, old: str, new: str) -> None:
     content = path.read_text()
-    if old in content:
-        content = content.replace(old, new, 1)
-        path.write_text(content)
-    elif new not in content:
+    if new in content:
+        return
+    if old not in content:
         raise SystemExit(f"Unexpected Neovim dependency file contents: {path}")
+    content = content.replace(old, new, 1)
+    path.write_text(content)
 
 replace_once(
     deps_path,
@@ -179,14 +180,43 @@ replace_once(
 )
 replace_once(
     luv_path,
-    """  list(APPEND LUV_CMAKE_ARGS -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR})""",
-    """  list(APPEND LUV_CMAKE_ARGS
+    "list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})",
+    """list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})
+list(APPEND LUV_CMAKE_ARGS
+  -D LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
+  -D LUA_LIBRARIES=${DEPS_INSTALL_DIR}/lib/liblua.a)""",
+)
+
+# Normalize the bundled-libuv block instead of assuming its exact previous
+# contents. This handles a clean upstream file and the earlier libuv-only
+# compatibility patch left behind by a failed build.
+luv_block = """if(USE_BUNDLED_LIBUV)
+  list(APPEND LUV_CMAKE_ARGS
     -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR}
     -D LIBUV_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
-    -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a
-    -D LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
-    -D LUA_LIBRARIES=${DEPS_INSTALL_DIR}/lib/liblua.a)""",
-)
+    -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a)
+endif()"""
+lines = luv_path.read_text().splitlines()
+normalized = False
+for start, line in enumerate(lines):
+    if line.strip() != "if(USE_BUNDLED_LIBUV)":
+        continue
+    end = next(
+        (index for index in range(start + 1, len(lines))
+         if lines[index].strip() == "endif()"),
+        None,
+    )
+    if end is None:
+        continue
+    block = "\n".join(lines[start:end + 1])
+    if "CMAKE_PREFIX_PATH" not in block or "DEPS_INSTALL_DIR" not in block:
+        continue
+    lines[start:end + 1] = luv_block.splitlines()
+    normalized = True
+    break
+if not normalized and luv_block not in "\n".join(lines):
+    raise SystemExit(f"Could not locate bundled-libuv configuration block: {luv_path}")
+luv_path.write_text("\n".join(lines) + "\n")
 PY
 
   mkdir -p "$BUILD/host-tools"
@@ -213,6 +243,10 @@ PY
     -DUSE_BUNDLED_LUA=ON \
     -DCMAKE_BUILD_TYPE=Release
   PATH="$BUILD/host-tools:$PATH" cmake --build "$DEPS_BUILD"
+  require_file "$DEPS_PREFIX/include/lua.h"
+  require_file "$DEPS_PREFIX/lib/liblua.a"
+  require_file "$DEPS_PREFIX/include/uv.h"
+  require_file "$DEPS_PREFIX/lib/libuv.a"
 
   step "Building Android ARM64 Neovim"
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
