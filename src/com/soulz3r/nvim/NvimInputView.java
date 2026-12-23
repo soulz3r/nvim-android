@@ -36,6 +36,11 @@ public final class NvimInputView extends View {
         boolean resize(int columns, int rows);
     }
 
+    public interface MouseSink {
+        boolean send(String button, String action, String modifiers,
+                     int grid, int row, int column);
+    }
+
     private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
     private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -74,6 +79,8 @@ public final class NvimInputView extends View {
 
     private InputSink inputSink;
     private UiSizeSink uiSizeSink;
+    private MouseSink mouseSink;
+    private boolean touchPressed;
     private byte[] pending = new byte[8192];
     private int pendingSize;
 
@@ -119,6 +126,19 @@ public final class NvimInputView extends View {
     public void setUiSizeSink(UiSizeSink sink) {
         uiSizeSink = sink;
         sendCurrentSize();
+    }
+
+    public void setMouseSink(MouseSink sink) {
+        mouseSink = sink;
+    }
+
+    private void sendMouse(String action, float x, float y) {
+        if (mouseSink == null) {
+            return;
+        }
+        int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
+        int row = Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight)));
+        mouseSink.send("left", action, "", 1, row, column);
     }
 
     /** Called from the JNI reader thread. Parsing and drawing happen on UI thread. */
@@ -697,16 +717,38 @@ public final class NvimInputView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            requestFocus();
-            InputMethodManager manager = (InputMethodManager) getContext()
-                    .getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (manager != null) {
-                manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
-            }
-            performClick();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                requestFocus();
+                touchPressed = true;
+                sendMouse("press", event.getX(), event.getY());
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (touchPressed) {
+                    sendMouse("drag", event.getX(), event.getY());
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (touchPressed) {
+                    sendMouse("release", event.getX(), event.getY());
+                }
+                touchPressed = false;
+                InputMethodManager manager = (InputMethodManager) getContext()
+                        .getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (manager != null) {
+                    manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+                }
+                performClick();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                if (touchPressed) {
+                    sendMouse("release", event.getX(), event.getY());
+                }
+                touchPressed = false;
+                return true;
+            default:
+                return true;
         }
-        return true;
     }
 
     @Override
