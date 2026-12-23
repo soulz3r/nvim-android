@@ -118,7 +118,9 @@ build_neovim() {
 
   # Neovim's cross-build needs host-native LuaJIT, nvim and libnlua0
   # to generate metadata. Build those first for the FreeBSD host.
-  rm -rf "$HOST_DEPS_BUILD" "$HOST_NVIM_BUILD" "$DEPS_BUILD" "$NVIM_BUILD"
+  # Keep the already-built FreeBSD host tools; only reset Android target builds
+  # because their ABI/toolchain configuration changed.
+  rm -rf "$DEPS_BUILD" "$NVIM_BUILD"
 
   step "Building host-side Neovim dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$HOST_DEPS_BUILD" -G Ninja \
