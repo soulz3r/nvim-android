@@ -147,7 +147,7 @@ build_neovim() {
   # Neovim 0.13's CMake dependency scripts assume GNU sed -i and use
   # CMAKE_C_COMPILER directly for Lua's Makefile build. FreeBSD sed needs
   # an explicit empty backup suffix; Lua also needs our Android-target wrapper.
-  python3 - "$NVIM_SRC/cmake.deps/cmake/Deps.cmake" \
+  python3 - "$NVIM_SRC/cmake/Deps.cmake" \
     "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" <<'PY'
 from pathlib import Path
 import sys
