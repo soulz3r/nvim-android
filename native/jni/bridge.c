@@ -308,8 +308,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     (char *)exe, (char *)"--embed", NULL
   };
   if (setenv("VIMRUNTIME", rtp, 1) != 0
-      || setenv("HOME", home, 1) != 0
-) {
+      || setenv("HOME", home, 1) != 0) {
     error = errno;
     goto fail;
   }
