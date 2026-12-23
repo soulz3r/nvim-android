@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -13,154 +14,850 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A small ext_linegrid UI client for Neovim.
+ *
+ * The view owns the screen grid and consumes the MessagePack-RPC byte stream
+ * delivered by the JNI bridge. It deliberately uses Android Canvas instead
+ * of emulating a terminal.
+ */
 public final class NvimInputView extends View {
-    public interface InputSink { boolean send(String input); }
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    public interface InputSink {
+        boolean send(String input);
+    }
+
+    public interface UiSizeSink {
+        boolean resize(int columns, int rows);
+    }
+
+    private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
+    private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
+    private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_CONTAINER_ITEMS = 100000;
+
+    private static final class Cell {
+        final String text;
+        final int highlight;
+
+        Cell(String text, int highlight) {
+            this.text = text;
+            this.highlight = highlight;
+        }
+    }
+
+    private static final class Highlight {
+        int foreground = DEFAULT_FG;
+        int background = DEFAULT_BG;
+        int special = DEFAULT_FG;
+        boolean hasForeground;
+        boolean hasBackground;
+        boolean bold;
+        boolean italic;
+        boolean underline;
+        boolean undercurl;
+        boolean strikethrough;
+        boolean reverse;
+    }
+
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Map<Integer, Highlight> highlights = new HashMap<>();
+    private final Map<Integer, Cell[][]> grids = new HashMap<>();
+    private final Object parserLock = new Object();
+
     private InputSink inputSink;
+    private UiSizeSink uiSizeSink;
+    private byte[] pending = new byte[8192];
+    private int pendingSize;
+
+    private int gridColumns;
+    private int gridRows;
+    private int cursorGrid = 1;
+    private int cursorColumn;
+    private int cursorRow;
+    private int defaultForeground = DEFAULT_FG;
+    private int defaultBackground = DEFAULT_BG;
+    private float cellWidth;
+    private float cellHeight;
+    private float baselineOffset;
+    private int lastSentColumns;
+    private int lastSentRows;
+    private String currentMode = "normal";
 
     public NvimInputView(Context context) {
         super(context);
         setFocusable(true);
         setFocusableInTouchMode(true);
         setClickable(true);
-        setBackgroundColor(Color.rgb(23,27,34));
-        paint.setColor(Color.rgb(180,190,204));
-        paint.setTextSize(15f*getResources().getDisplayMetrics().scaledDensity);
-        paint.setTypeface(Typeface.MONOSPACE);
-    }
-    public void setInputSink(InputSink sink) { inputSink = sink; }
+        setBackgroundColor(DEFAULT_BG);
 
-    @Override protected void onDraw(Canvas canvas) {
+        textPaint.setColor(DEFAULT_FG);
+        textPaint.setTextSize(15f * getResources().getDisplayMetrics().scaledDensity);
+        textPaint.setTypeface(Typeface.MONOSPACE);
+        textPaint.setSubpixelText(true);
+
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        cellWidth = Math.max(1f, textPaint.measureText("M"));
+        cellHeight = Math.max(1f, metrics.descent - metrics.ascent + metrics.leading);
+        baselineOffset = -metrics.ascent;
+        fillPaint.setStyle(Paint.Style.FILL);
+        linePaint.setStyle(Paint.Style.STROKE);
+        linePaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
+    }
+
+    public void setInputSink(InputSink sink) {
+        inputSink = sink;
+    }
+
+    public void setUiSizeSink(UiSizeSink sink) {
+        uiSizeSink = sink;
+        sendCurrentSize();
+    }
+
+    /** Called from the JNI reader thread. Parsing and drawing happen on UI thread. */
+    public void onNvimData(byte[] data) {
+        if (data == null || data.length == 0) {
+            return;
+        }
+        byte[] copy = data.clone();
+        post(() -> {
+            synchronized (parserLock) {
+                appendAndDecode(copy);
+            }
+            invalidate();
+        });
+    }
+
+    private void appendAndDecode(byte[] data) {
+        if (pendingSize + data.length > MAX_MESSAGE_BYTES) {
+            pendingSize = 0;
+            return;
+        }
+        ensurePendingCapacity(pendingSize + data.length);
+        System.arraycopy(data, 0, pending, pendingSize, data.length);
+        pendingSize += data.length;
+
+        int consumed = 0;
+        while (consumed < pendingSize) {
+            MessagePackCursor cursor = new MessagePackCursor(pending, consumed, pendingSize);
+            try {
+                Object message = cursor.readValue(0);
+                consumed = cursor.position;
+                handleRpcMessage(message);
+            } catch (NeedMoreData incomplete) {
+                break;
+            } catch (RuntimeException malformed) {
+                // Drop the corrupt frame boundary instead of repeatedly parsing it.
+                consumed = Math.min(pendingSize, cursor.position + 1);
+            }
+        }
+
+        if (consumed > 0) {
+            int remaining = pendingSize - consumed;
+            if (remaining > 0) {
+                System.arraycopy(pending, consumed, pending, 0, remaining);
+            }
+            pendingSize = remaining;
+        }
+    }
+
+    private void ensurePendingCapacity(int required) {
+        if (required <= pending.length) {
+            return;
+        }
+        int capacity = pending.length;
+        while (capacity < required) {
+            capacity = Math.min(MAX_MESSAGE_BYTES, capacity * 2);
+            if (capacity < required && capacity == MAX_MESSAGE_BYTES) {
+                pendingSize = 0;
+                return;
+            }
+        }
+        byte[] grown = new byte[capacity];
+        System.arraycopy(pending, 0, grown, 0, pendingSize);
+        pending = grown;
+    }
+
+    private void handleRpcMessage(Object value) {
+        if (!(value instanceof List)) {
+            return;
+        }
+        List<?> message = (List<?>) value;
+        if (message.isEmpty() || !(message.get(0) instanceof Number)) {
+            return;
+        }
+        int type = ((Number) message.get(0)).intValue();
+        if (type == 2 && message.size() >= 3 && "redraw".equals(message.get(1))
+                && message.get(2) instanceof List) {
+            for (Object event : (List<?>) message.get(2)) {
+                handleRedrawEvent(event);
+            }
+        }
+    }
+
+    private void handleRedrawEvent(Object value) {
+        if (!(value instanceof List)) {
+            return;
+        }
+        List<?> event = (List<?>) value;
+        if (event.size() < 2 || !(event.get(0) instanceof String)
+                || !(event.get(1) instanceof List)) {
+            return;
+        }
+        String name = (String) event.get(0);
+        List<?> args = (List<?>) event.get(1);
+
+        switch (name) {
+            case "grid_resize":
+                if (args.size() >= 3) {
+                    resizeGrid(asInt(args.get(0), 1), asInt(args.get(1), 0),
+                            asInt(args.get(2), 0));
+                }
+                break;
+            case "grid_clear":
+                if (!args.isEmpty()) {
+                    clearGrid(asInt(args.get(0), 1));
+                }
+                break;
+            case "grid_line":
+                if (args.size() >= 4) {
+                    drawGridLine(asInt(args.get(0), 1), asInt(args.get(1), 0),
+                            asInt(args.get(2), 0), args.get(3));
+                }
+                break;
+            case "grid_scroll":
+                if (args.size() >= 7) {
+                    scrollGrid(asInt(args.get(0), 1), asInt(args.get(1), 0),
+                            asInt(args.get(2), 0), asInt(args.get(3), 0),
+                            asInt(args.get(4), 0), asInt(args.get(5), 0),
+                            asInt(args.get(6), 0));
+                }
+                break;
+            case "grid_cursor_goto":
+                if (args.size() >= 3) {
+                    cursorGrid = asInt(args.get(0), 1);
+                    cursorRow = asInt(args.get(1), 0);
+                    cursorColumn = asInt(args.get(2), 0);
+                }
+                break;
+            case "default_colors_set":
+                if (args.size() >= 2) {
+                    defaultForeground = colorOr(args.get(0), DEFAULT_FG);
+                    defaultBackground = colorOr(args.get(1), DEFAULT_BG);
+                }
+                break;
+            case "hl_attr_define":
+                if (args.size() >= 3) {
+                    defineHighlight(asInt(args.get(0), 0), args.get(1));
+                }
+                break;
+            case "mode_change":
+                if (!args.isEmpty() && args.get(0) instanceof String) {
+                    currentMode = (String) args.get(0);
+                }
+                break;
+            case "flush":
+                invalidate();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void resizeGrid(int grid, int columns, int rows) {
+        if (columns < 1 || rows < 1 || columns > 1000 || rows > 1000) {
+            return;
+        }
+        Cell[][] old = grids.get(grid);
+        Cell[][] next = new Cell[rows][columns];
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                next[row][column] = new Cell(" ", 0);
+            }
+        }
+        if (old != null) {
+            int copyRows = Math.min(old.length, rows);
+            int copyColumns = Math.min(old[0].length, columns);
+            for (int row = 0; row < copyRows; row++) {
+                System.arraycopy(old[row], 0, next[row], 0, copyColumns);
+            }
+        }
+        grids.put(grid, next);
+        if (grid == 1) {
+            gridColumns = columns;
+            gridRows = rows;
+            cursorColumn = Math.min(cursorColumn, columns - 1);
+            cursorRow = Math.min(cursorRow, rows - 1);
+        }
+    }
+
+    private void clearGrid(int grid) {
+        Cell[][] cells = grids.get(grid);
+        if (cells == null) {
+            return;
+        }
+        for (int row = 0; row < cells.length; row++) {
+            for (int column = 0; column < cells[row].length; column++) {
+                cells[row][column] = new Cell(" ", 0);
+            }
+        }
+    }
+
+    private void drawGridLine(int grid, int row, int column, Object cellValues) {
+        Cell[][] cells = grids.get(grid);
+        if (cells == null || row < 0 || row >= cells.length || column < 0
+                || column >= cells[row].length || !(cellValues instanceof List)) {
+            return;
+        }
+        int currentHighlight = 0;
+        int target = column;
+        for (Object value : (List<?>) cellValues) {
+            if (!(value instanceof List) || target >= cells[row].length) {
+                continue;
+            }
+            List<?> cell = (List<?>) value;
+            if (cell.isEmpty()) {
+                continue;
+            }
+            String text = String.valueOf(cell.get(0));
+            if (cell.size() >= 2 && cell.get(1) instanceof Number) {
+                currentHighlight = ((Number) cell.get(1)).intValue();
+            }
+            int repeat = cell.size() >= 3 ? asInt(cell.get(2), 1) : 1;
+            repeat = Math.max(1, Math.min(repeat, cells[row].length - target));
+            for (int i = 0; i < repeat; i++) {
+                cells[row][target++] = new Cell(text, currentHighlight);
+            }
+        }
+    }
+
+    private void scrollGrid(int grid, int top, int bottom, int left, int right,
+                            int rows, int columns) {
+        Cell[][] cells = grids.get(grid);
+        if (cells == null) {
+            return;
+        }
+        top = Math.max(0, top);
+        bottom = Math.min(cells.length, bottom);
+        left = Math.max(0, left);
+        right = Math.min(cells[0].length, right);
+        if (top >= bottom || left >= right) {
+            return;
+        }
+        Cell[][] before = new Cell[bottom - top][right - left];
+        for (int row = top; row < bottom; row++) {
+            System.arraycopy(cells[row], left, before[row - top], 0, right - left);
+        }
+        for (int row = top; row < bottom; row++) {
+            for (int column = left; column < right; column++) {
+                int sourceRow = row + rows;
+                int sourceColumn = column + columns;
+                if (sourceRow >= top && sourceRow < bottom
+                        && sourceColumn >= left && sourceColumn < right) {
+                    cells[row][column] = before[sourceRow - top][sourceColumn - left];
+                } else {
+                    cells[row][column] = new Cell(" ", 0);
+                }
+            }
+        }
+    }
+
+    private void defineHighlight(int id, Object value) {
+        if (!(value instanceof Map)) {
+            return;
+        }
+        Map<?, ?> map = (Map<?, ?>) value;
+        Highlight style = new Highlight();
+        Object foreground = map.get("foreground");
+        Object background = map.get("background");
+        Object special = map.get("special");
+        if (foreground instanceof Number) {
+            style.foreground = colorOr(foreground, DEFAULT_FG);
+            style.hasForeground = true;
+        }
+        if (background instanceof Number) {
+            style.background = colorOr(background, DEFAULT_BG);
+            style.hasBackground = true;
+        }
+        if (special instanceof Number) {
+            style.special = colorOr(special, DEFAULT_FG);
+        }
+        style.bold = asBoolean(map.get("bold"));
+        style.italic = asBoolean(map.get("italic"));
+        style.underline = asBoolean(map.get("underline"));
+        style.undercurl = asBoolean(map.get("undercurl"));
+        style.strikethrough = asBoolean(map.get("strikethrough"));
+        style.reverse = asBoolean(map.get("reverse"));
+        highlights.put(id, style);
+    }
+
+    private static int asInt(Object value, int fallback) {
+        return value instanceof Number ? ((Number) value).intValue() : fallback;
+    }
+
+    private static boolean asBoolean(Object value) {
+        return value instanceof Boolean && (Boolean) value;
+    }
+
+    private static int colorOr(Object value, int fallback) {
+        if (!(value instanceof Number)) {
+            return fallback;
+        }
+        return Color.rgb((((Number) value).intValue() >> 16) & 0xff,
+                (((Number) value).intValue() >> 8) & 0xff,
+                ((Number) value).intValue() & 0xff);
+    }
+
+    @Override
+    protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight);
+        sendCurrentSize();
+    }
+
+    private void sendCurrentSize() {
+        if (uiSizeSink == null || getWidth() <= 0 || getHeight() <= 0) {
+            return;
+        }
+        int columns = Math.max(1, (int) (getWidth() / cellWidth));
+        int rows = Math.max(1, (int) (getHeight() / cellHeight));
+        if (columns != lastSentColumns || rows != lastSentRows) {
+            if (uiSizeSink.resize(columns, rows)) {
+                lastSentColumns = columns;
+                lastSentRows = rows;
+            }
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawText("Neovim is running",20,36,paint);
-        canvas.drawText("System keyboard input is connected through MessagePack RPC.",20,62,paint);
-        canvas.drawText("The editor grid renderer is the next milestone.",20,88,paint);
-    }
-    @Override public boolean onCheckIsTextEditor() { return true; }
+        canvas.drawColor(defaultBackground);
+        Cell[][] cells = grids.get(1);
+        if (cells == null) {
+            return;
+        }
 
-    @Override public BaseInputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        baselineOffset = -metrics.ascent;
+        for (int row = 0; row < cells.length; row++) {
+            float top = row * cellHeight;
+            float baseline = top + baselineOffset;
+            for (int column = 0; column < cells[row].length; column++) {
+                Cell cell = cells[row][column];
+                Highlight style = highlights.get(cell.highlight);
+                int foreground = style != null && style.hasForeground
+                        ? style.foreground : defaultForeground;
+                int background = style != null && style.hasBackground
+                        ? style.background : defaultBackground;
+                if (style != null && style.reverse) {
+                    int swap = foreground;
+                    foreground = background;
+                    background = swap;
+                }
+
+                float left = column * cellWidth;
+                if (background != defaultBackground) {
+                    fillPaint.setColor(background);
+                    canvas.drawRect(left, top, left + cellWidth + 0.5f,
+                            top + cellHeight + 0.5f, fillPaint);
+                }
+                textPaint.setColor(foreground);
+                textPaint.setFakeBoldText(style != null && style.bold);
+                textPaint.setTextSkewX(style != null && style.italic ? -0.22f : 0f);
+                if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+                    canvas.drawText(cell.text, left, baseline, textPaint);
+                }
+                if (style != null && (style.underline || style.undercurl)) {
+                    linePaint.setColor(style.special);
+                    float y = top + cellHeight - 1f;
+                    canvas.drawLine(left, y, left + cellWidth, y, linePaint);
+                }
+                if (style != null && style.strikethrough) {
+                    linePaint.setColor(foreground);
+                    float y = top + baselineOffset * 0.58f;
+                    canvas.drawLine(left, y, left + cellWidth, y, linePaint);
+                }
+            }
+        }
+
+        Cell[][] cursorCells = grids.get(cursorGrid);
+        if (cursorCells != null && cursorRow >= 0 && cursorRow < cursorCells.length
+                && cursorColumn >= 0 && cursorColumn < cursorCells[cursorRow].length) {
+            Cell cell = cursorCells[cursorRow][cursorColumn];
+            Highlight style = highlights.get(cell.highlight);
+            int foreground = style != null && style.hasForeground
+                    ? style.foreground : defaultForeground;
+            int background = style != null && style.hasBackground
+                    ? style.background : defaultBackground;
+            if (style != null && style.reverse) {
+                int swap = foreground;
+                foreground = background;
+                background = swap;
+            }
+            float left = cursorColumn * cellWidth;
+            float top = cursorRow * cellHeight;
+            fillPaint.setColor(foreground);
+            canvas.drawRect(new RectF(left, top, left + cellWidth, top + cellHeight), fillPaint);
+            textPaint.setColor(background);
+            textPaint.setFakeBoldText(style != null && style.bold);
+            textPaint.setTextSkewX(0f);
+            if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+                canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+            }
+        }
+
+        textPaint.setFakeBoldText(false);
+        textPaint.setTextSkewX(0f);
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return true;
+    }
+
+    @Override
+    public BaseInputConnection onCreateInputConnection(EditorInfo outAttrs) {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN;
-        return new BaseInputConnection(this,true) {
-            @Override public boolean commitText(CharSequence text,int newCursorPosition) {
-                boolean ok = super.commitText(text,newCursorPosition);
-                if (text != null && text.length() > 0) sendText(text.toString());
-                return ok;
+        return new BaseInputConnection(this, true) {
+            @Override
+            public boolean commitText(CharSequence text, int newCursorPosition) {
+                boolean result = super.commitText(text, newCursorPosition);
+                if (text != null && text.length() > 0) {
+                    sendText(text.toString());
+                }
+                return result;
             }
-            @Override public boolean setComposingText(CharSequence text,int newCursorPosition) {
-                return super.setComposingText(text,newCursorPosition);
+
+            @Override
+            public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                return super.setComposingText(text, newCursorPosition);
             }
-            @Override public boolean deleteSurroundingText(int beforeLength,int afterLength) {
-                boolean ok = super.deleteSurroundingText(beforeLength,afterLength);
-                if (beforeLength > 0) sendKeys("<BS>",beforeLength);
-                if (afterLength > 0) sendKeys("<Del>",afterLength);
-                return ok;
+
+            @Override
+            public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                boolean result = super.deleteSurroundingText(beforeLength, afterLength);
+                if (beforeLength > 0) {
+                    sendKeys("<BS>", beforeLength);
+                }
+                if (afterLength > 0) {
+                    sendKeys("<Del>", afterLength);
+                }
+                return result;
             }
-            @Override public boolean sendKeyEvent(KeyEvent event) { return handleHardwareKey(event); }
-            @Override public boolean performEditorAction(int actionCode) {
+
+            @Override
+            public boolean sendKeyEvent(KeyEvent event) {
+                return handleHardwareKey(event);
+            }
+
+            @Override
+            public boolean performEditorAction(int actionCode) {
                 if (actionCode == EditorInfo.IME_ACTION_DONE || actionCode == EditorInfo.IME_ACTION_GO
-                        || actionCode == EditorInfo.IME_ACTION_SEARCH || actionCode == EditorInfo.IME_ACTION_SEND) {
-                    send("<CR>"); return true;
+                        || actionCode == EditorInfo.IME_ACTION_SEARCH
+                        || actionCode == EditorInfo.IME_ACTION_SEND) {
+                    send("<CR>");
+                    return true;
                 }
                 return false;
             }
         };
     }
 
-    private void sendKeys(String key,int count) {
-        StringBuilder out=new StringBuilder(key.length()*count);
-        for(int i=0;i<count;i++) out.append(key);
-        send(out.toString());
+    private void sendKeys(String key, int count) {
+        StringBuilder output = new StringBuilder(key.length() * count);
+        for (int i = 0; i < count; i++) {
+            output.append(key);
+        }
+        send(output.toString());
     }
-    private void sendText(String text) {
-        StringBuilder out=new StringBuilder(text.length());
-        for(int i=0;i<text.length();i++) {
-            switch(text.charAt(i)) {
-                case '<': out.append("<LT>"); break;
-                case '\n': case '\r': out.append("<CR>"); break;
-                case '\t': out.append("<Tab>"); break;
-                case '\b': out.append("<BS>"); break;
-                default: out.append(text.charAt(i)); break;
+
+    private void sendText(String value) {
+        StringBuilder output = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            switch (value.charAt(i)) {
+                case '<':
+                    output.append("<LT>");
+                    break;
+                case '\n':
+                case '\r':
+                    output.append("<CR>");
+                    break;
+                case '\t':
+                    output.append("<Tab>");
+                    break;
+                case '\b':
+                    output.append("<BS>");
+                    break;
+                default:
+                    output.append(value.charAt(i));
+                    break;
             }
         }
-        send(out.toString());
+        send(output.toString());
     }
+
     private void send(String value) {
-        if(inputSink != null && !value.isEmpty()) inputSink.send(value);
+        if (inputSink != null && !value.isEmpty()) {
+            inputSink.send(value);
+        }
     }
 
     private boolean handleHardwareKey(KeyEvent event) {
-        if(event.getAction()!=KeyEvent.ACTION_DOWN) return true;
-        int code=event.getKeyCode();
-        if(code==KeyEvent.KEYCODE_SPACE && event.isCtrlPressed()) { send("<C-Space>"); return true; }
-        String special=specialKey(code);
-        if(special!=null) { send(withModifiers(event,special)); return true; }
-        int unicode=event.getUnicodeChar(event.getMetaState());
-        if(unicode!=0 && !event.isCtrlPressed() && !event.isAltPressed()) {
-            sendText(new String(Character.toChars(unicode))); return true;
+        if (event.getAction() != KeyEvent.ACTION_DOWN) {
+            return true;
         }
-        if((event.isCtrlPressed() || event.isAltPressed())
-                && code>=KeyEvent.KEYCODE_A && code<=KeyEvent.KEYCODE_Z) {
-            char letter=(char)('a'+code-KeyEvent.KEYCODE_A);
-            send(withModifiers(event,String.valueOf(letter))); return true;
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_SPACE && event.isCtrlPressed()) {
+            send("<C-Space>");
+            return true;
+        }
+        String special = specialKey(code);
+        if (special != null) {
+            send(withModifiers(event, special));
+            return true;
+        }
+        int unicode = event.getUnicodeChar(event.getMetaState());
+        if (unicode != 0 && !event.isCtrlPressed() && !event.isAltPressed()) {
+            sendText(new String(Character.toChars(unicode)));
+            return true;
+        }
+        if ((event.isCtrlPressed() || event.isAltPressed())
+                && code >= KeyEvent.KEYCODE_A && code <= KeyEvent.KEYCODE_Z) {
+            char letter = (char) ('a' + code - KeyEvent.KEYCODE_A);
+            send(withModifiers(event, String.valueOf(letter)));
+            return true;
         }
         return false;
     }
-    private String withModifiers(KeyEvent event,String key) {
-        if (!event.isCtrlPressed() && !event.isAltPressed() && !event.isShiftPressed())
+
+    private String withModifiers(KeyEvent event, String key) {
+        if (!event.isCtrlPressed() && !event.isAltPressed() && !event.isShiftPressed()) {
             return key;
+        }
         String inner = key.startsWith("<") && key.endsWith(">")
-                ? key.substring(1,key.length()-1) : key;
-        StringBuilder out=new StringBuilder("<");
-        if(event.isCtrlPressed()) out.append("C-");
-        if(event.isAltPressed()) out.append("A-");
-        if(event.isShiftPressed()) out.append("S-");
-        return out.append(inner).append(">").toString();
+                ? key.substring(1, key.length() - 1) : key;
+        StringBuilder output = new StringBuilder("<");
+        if (event.isCtrlPressed()) {
+            output.append("C-");
+        }
+        if (event.isAltPressed()) {
+            output.append("A-");
+        }
+        if (event.isShiftPressed()) {
+            output.append("S-");
+        }
+        return output.append(inner).append(">").toString();
     }
+
     private String specialKey(int code) {
-        switch(code) {
-            case KeyEvent.KEYCODE_ENTER:return "<CR>";
-            case KeyEvent.KEYCODE_DEL:return "<BS>";
-            case KeyEvent.KEYCODE_FORWARD_DEL:return "<Del>";
-            case KeyEvent.KEYCODE_TAB:return "<Tab>";
-            case KeyEvent.KEYCODE_ESCAPE:return "<Esc>";
-            case KeyEvent.KEYCODE_DPAD_UP:return "<Up>";
-            case KeyEvent.KEYCODE_DPAD_DOWN:return "<Down>";
-            case KeyEvent.KEYCODE_DPAD_LEFT:return "<Left>";
-            case KeyEvent.KEYCODE_DPAD_RIGHT:return "<Right>";
-            case KeyEvent.KEYCODE_MOVE_HOME:return "<Home>";
-            case KeyEvent.KEYCODE_MOVE_END:return "<End>";
-            case KeyEvent.KEYCODE_PAGE_UP:return "<PageUp>";
-            case KeyEvent.KEYCODE_PAGE_DOWN:return "<PageDown>";
-            case KeyEvent.KEYCODE_INSERT:return "<Insert>";
-            case KeyEvent.KEYCODE_F1:return "<F1>";
-            case KeyEvent.KEYCODE_F2:return "<F2>";
-            case KeyEvent.KEYCODE_F3:return "<F3>";
-            case KeyEvent.KEYCODE_F4:return "<F4>";
-            case KeyEvent.KEYCODE_F5:return "<F5>";
-            case KeyEvent.KEYCODE_F6:return "<F6>";
-            case KeyEvent.KEYCODE_F7:return "<F7>";
-            case KeyEvent.KEYCODE_F8:return "<F8>";
-            case KeyEvent.KEYCODE_F9:return "<F9>";
-            case KeyEvent.KEYCODE_F10:return "<F10>";
-            case KeyEvent.KEYCODE_F11:return "<F11>";
-            case KeyEvent.KEYCODE_F12:return "<F12>";
-            default:return null;
+        switch (code) {
+            case KeyEvent.KEYCODE_ENTER: return "<CR>";
+            case KeyEvent.KEYCODE_DEL: return "<BS>";
+            case KeyEvent.KEYCODE_FORWARD_DEL: return "<Del>";
+            case KeyEvent.KEYCODE_TAB: return "<Tab>";
+            case KeyEvent.KEYCODE_ESCAPE: return "<Esc>";
+            case KeyEvent.KEYCODE_DPAD_UP: return "<Up>";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "<Down>";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "<Left>";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "<Right>";
+            case KeyEvent.KEYCODE_MOVE_HOME: return "<Home>";
+            case KeyEvent.KEYCODE_MOVE_END: return "<End>";
+            case KeyEvent.KEYCODE_PAGE_UP: return "<PageUp>";
+            case KeyEvent.KEYCODE_PAGE_DOWN: return "<PageDown>";
+            case KeyEvent.KEYCODE_INSERT: return "<Insert>";
+            case KeyEvent.KEYCODE_F1: return "<F1>";
+            case KeyEvent.KEYCODE_F2: return "<F2>";
+            case KeyEvent.KEYCODE_F3: return "<F3>";
+            case KeyEvent.KEYCODE_F4: return "<F4>";
+            case KeyEvent.KEYCODE_F5: return "<F5>";
+            case KeyEvent.KEYCODE_F6: return "<F6>";
+            case KeyEvent.KEYCODE_F7: return "<F7>";
+            case KeyEvent.KEYCODE_F8: return "<F8>";
+            case KeyEvent.KEYCODE_F9: return "<F9>";
+            case KeyEvent.KEYCODE_F10: return "<F10>";
+            case KeyEvent.KEYCODE_F11: return "<F11>";
+            case KeyEvent.KEYCODE_F12: return "<F12>";
+            default: return null;
         }
     }
-    @Override public boolean onTouchEvent(MotionEvent event) {
-        if(event.getAction()==MotionEvent.ACTION_UP) {
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_UP) {
             requestFocus();
-            InputMethodManager manager=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-            if(manager!=null) manager.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT);
+            InputMethodManager manager = (InputMethodManager) getContext()
+                    .getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (manager != null) {
+                manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            }
             performClick();
         }
         return true;
     }
-    @Override public boolean performClick() { super.performClick(); return true; }
-    @Override public boolean onKeyDown(int keyCode,KeyEvent event) {
-        return handleHardwareKey(event) || super.onKeyDown(keyCode,event);
+
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        return handleHardwareKey(event) || super.onKeyDown(keyCode, event);
+    }
+
+    private static final class NeedMoreData extends Exception {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /** Incremental MessagePack decoder for the value types used by msgpack-rpc. */
+    private static final class MessagePackCursor {
+        final byte[] data;
+        final int limit;
+        int position;
+
+        MessagePackCursor(byte[] data, int start, int limit) {
+            this.data = data;
+            this.position = start;
+            this.limit = limit;
+        }
+
+        private int readByte() throws NeedMoreData {
+            if (position >= limit) {
+                throw new NeedMoreData();
+            }
+            return data[position++] & 0xff;
+        }
+
+        private long readUnsigned(int count) throws NeedMoreData {
+            if (limit - position < count) {
+                throw new NeedMoreData();
+            }
+            long value = 0;
+            for (int i = 0; i < count; i++) {
+                value = (value << 8) | (data[position++] & 0xffL);
+            }
+            return value;
+        }
+
+        private int checkedLength(long length) {
+            if (length < 0 || length > MAX_MESSAGE_BYTES) {
+                throw new IllegalArgumentException("MessagePack length out of range");
+            }
+            return (int) length;
+        }
+
+        private byte[] readBytes(int length) throws NeedMoreData {
+            if (length < 0 || limit - position < length) {
+                throw new NeedMoreData();
+            }
+            byte[] value = new byte[length];
+            System.arraycopy(data, position, value, 0, length);
+            position += length;
+            return value;
+        }
+
+        private String readString(int length) throws NeedMoreData {
+            return new String(readBytes(length), StandardCharsets.UTF_8);
+        }
+
+        Object readValue(int depth) throws NeedMoreData {
+            if (depth > 64) {
+                throw new IllegalArgumentException("MessagePack nesting too deep");
+            }
+            int marker = readByte();
+
+            if (marker <= 0x7f) {
+                return marker;
+            }
+            if (marker >= 0xe0) {
+                return marker - 256;
+            }
+            if ((marker & 0xf0) == 0x80) {
+                return readMap(marker & 0x0f, depth + 1);
+            }
+            if ((marker & 0xf0) == 0x90) {
+                return readArray(marker & 0x0f, depth + 1);
+            }
+            if ((marker & 0xe0) == 0xa0) {
+                return readString(marker & 0x1f);
+            }
+
+            switch (marker) {
+                case 0xc0: return null;
+                case 0xc1: throw new IllegalArgumentException("Reserved MessagePack marker");
+                case 0xc2: return Boolean.FALSE;
+                case 0xc3: return Boolean.TRUE;
+                case 0xc4: return readBytes(checkedLength(readUnsigned(1)));
+                case 0xc5: return readBytes(checkedLength(readUnsigned(2)));
+                case 0xc6: return readBytes(checkedLength(readUnsigned(4)));
+                case 0xc7: return readExtension(checkedLength(readUnsigned(1)));
+                case 0xc8: return readExtension(checkedLength(readUnsigned(2)));
+                case 0xc9: return readExtension(checkedLength(readUnsigned(4)));
+                case 0xca: return Float.intBitsToFloat((int) readUnsigned(4));
+                case 0xcb: return Double.longBitsToDouble(readUnsigned(8));
+                case 0xcc: return readUnsigned(1);
+                case 0xcd: return readUnsigned(2);
+                case 0xce: return readUnsigned(4);
+                case 0xcf: return readUnsigned(8);
+                case 0xd0: return (long) (byte) readUnsigned(1);
+                case 0xd1: return (long) (short) readUnsigned(2);
+                case 0xd2: return (long) (int) readUnsigned(4);
+                case 0xd3: return readUnsigned(8);
+                case 0xd4: return readExtension(1);
+                case 0xd5: return readExtension(2);
+                case 0xd6: return readExtension(4);
+                case 0xd7: return readExtension(8);
+                case 0xd8: return readExtension(16);
+                case 0xd9: return readString(checkedLength(readUnsigned(1)));
+                case 0xda: return readString(checkedLength(readUnsigned(2)));
+                case 0xdb: return readString(checkedLength(readUnsigned(4)));
+                case 0xdc: return readArray(checkedLength(readUnsigned(2)), depth + 1);
+                case 0xdd: return readArray(checkedLength(readUnsigned(4)), depth + 1);
+                case 0xde: return readMap(checkedLength(readUnsigned(2)), depth + 1);
+                case 0xdf: return readMap(checkedLength(readUnsigned(4)), depth + 1);
+                default: throw new IllegalArgumentException("Unknown MessagePack marker");
+            }
+        }
+
+        private Object readExtension(int length) throws NeedMoreData {
+            readByte(); // extension type
+            readBytes(length);
+            return null;
+        }
+
+        private List<Object> readArray(int length, int depth) throws NeedMoreData {
+            if (length > MAX_CONTAINER_ITEMS) {
+                throw new IllegalArgumentException("MessagePack array too large");
+            }
+            List<Object> values = new ArrayList<>(length);
+            for (int i = 0; i < length; i++) {
+                values.add(readValue(depth));
+            }
+            return values;
+        }
+
+        private Map<Object, Object> readMap(int length, int depth) throws NeedMoreData {
+            if (length > MAX_CONTAINER_ITEMS) {
+                throw new IllegalArgumentException("MessagePack map too large");
+            }
+            Map<Object, Object> values = new HashMap<>();
+            for (int i = 0; i < length; i++) {
+                Object key = readValue(depth);
+                Object value = readValue(depth);
+                values.put(key, value);
+            }
+            return values;
+        }
     }
 }
