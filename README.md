@@ -11,15 +11,16 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Decodes incremental MessagePack-RPC messages and renders Neovim grid updates with Android Canvas.
 - Handles the core line-grid events: grid resize, clear, line updates, scroll, cursor movement, default colors and highlight attributes.
 - Sends soft-keyboard text, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
+- Sends Android taps and drags through Neovim's `nvim_input_mouse()` API and enables Neovim mouse support by default.
 - Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
-- Requests the Android system keyboard on startup, focus regain and resume.
+- Requests the Android system keyboard on startup, focus regain and resume; maps the Android Back action to Escape while Neovim is active.
 - Builds, aligns, signs and verifies the APK, then starts a local HTTP download server.
 
 ## Current UI scope
 
 This is a real embedded Neovim UI, not a terminal emulator and not a screenshot of the splash screen. Neovim owns the editor state and emits screen-grid events; Android draws those cells.
 
-The first renderer supports a single grid with RGB colors and basic text attributes. Multigrid windows, floating windows, mouse events, full cursor-shape/blink behavior, command-line UI extensions, clipboard integration, Android document-picker integration and persistent user configuration are follow-up features. The app stores Neovim's home, configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
+The first renderer supports a single grid with RGB colors, basic text attributes, taps and drag selection. Multigrid windows, floating windows, mouse-wheel gestures, full cursor-shape/blink behavior, command-line UI extensions, clipboard integration and Android document-picker integration are follow-up features. The app stores Neovim configuration and data persistently in its private application home. The app stores Neovim's home, configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
 
 ## Host requirements
 
@@ -49,7 +50,7 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 ## Architecture
 
 - `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, persistent private home, RPC output callback and keyboard visibility.
-- `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer and Android IME/key mapping.
+- `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer, Android IME/key mapping and touch-to-mouse conversion.
 - `native/jni/bridge.c`: starts/stops Neovim, streams RPC output to Java, sends `nvim_ui_attach`, resize and `nvim_input` requests.
 - `native/CMakeLists.txt`: Android NDK build for the JNI library.
 - `scripts/fetch-neovim.sh`: fetches the pinned upstream release.
