@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private volatile boolean destroyed;
     private volatile boolean nvimStarted;
 
-    private native String nativeStart(String executable, String runtime);
+    private native String nativeStart(String executable, String runtime, String homeDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
     private native boolean nativeInput(String input);
     private native void nativeStop();
@@ -47,6 +47,19 @@ public final class MainActivity extends Activity {
                 File runtime = new File(appRoot, "runtime");
                 copyAssetTree("neovim/runtime", runtime);
 
+                File home = new File(getFilesDir(), "home");
+                File config = new File(home, ".config");
+                File data = new File(home, ".local/share");
+                File state = new File(home, ".local/state");
+                File cache = new File(home, ".cache");
+                if ((!home.exists() && !home.mkdirs())
+                        || (!config.exists() && !config.mkdirs())
+                        || (!data.exists() && !data.mkdirs())
+                        || (!state.exists() && !state.mkdirs())
+                        || (!cache.exists() && !cache.mkdirs())) {
+                    throw new IOException("Could not create Neovim's private home directories");
+                }
+
                 File executable = new File(
                         getApplicationInfo().nativeLibraryDir, "libnvim.so");
                 if (!executable.canExecute()) {
@@ -60,7 +73,9 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     result = nativeStart(
-                            executable.getAbsolutePath(), runtime.getAbsolutePath());
+                            executable.getAbsolutePath(),
+                            runtime.getAbsolutePath(),
+                            home.getAbsolutePath());
                 }
 
                 runOnUiThread(() -> {
