@@ -148,12 +148,14 @@ build_neovim() {
   # CMAKE_C_COMPILER directly for Lua's Makefile build. FreeBSD sed needs
   # an explicit empty backup suffix; Lua also needs our Android-target wrapper.
   python3 - "$NVIM_SRC/cmake/Deps.cmake" \
-    "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" <<'PY'
+    "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" \
+    "$NVIM_SRC/cmake.deps/cmake/BuildLuv.cmake" <<'PY'
 from pathlib import Path
 import sys
 
 deps_path = Path(sys.argv[1])
 lua_path = Path(sys.argv[2])
+luv_path = Path(sys.argv[3])
 
 def replace_once(path: Path, old: str, new: str) -> None:
     content = path.read_text()
@@ -174,6 +176,14 @@ replace_once(
     lua_path,
     '/^CC/s@gcc@${CMAKE_C_COMPILER}@',
     '/^CC/s@gcc@${DEPS_C_COMPILER}@',
+)
+replace_once(
+    luv_path,
+    """    list(APPEND LUV_CMAKE_ARGS -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR})""",
+    """    list(APPEND LUV_CMAKE_ARGS
+      -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR}
+      -D LIBUV_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
+      -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a)""",
 )
 PY
 
