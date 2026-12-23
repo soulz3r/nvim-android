@@ -608,10 +608,12 @@ public final class NvimInputView extends View {
         send(output.toString());
     }
 
-    private void send(String value) {
-        if (inputSink != null && !value.isEmpty()) {
-            inputSink.send(value);
-        }
+    public boolean sendEscape() {
+        return send("<Esc>");
+    }
+
+    private boolean send(String value) {
+        return inputSink != null && !value.isEmpty() && inputSink.send(value);
     }
 
     private boolean handleHardwareKey(KeyEvent event) {
