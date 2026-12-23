@@ -463,7 +463,9 @@ public final class NvimInputView extends View {
                 }
 
                 float left = column * cellWidth;
-                if (background != defaultBackground) {
+                // A blank-text cell is the second half of a double-width glyph.
+                // Do not paint over the glyph drawn by the cell to its left.
+                if (background != defaultBackground && !cell.text.isEmpty()) {
                     fillPaint.setColor(background);
                     canvas.drawRect(left, top, left + cellWidth + 0.5f,
                             top + cellHeight + 0.5f, fillPaint);
