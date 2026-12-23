@@ -123,7 +123,7 @@ build_neovim() {
   if [[ ! -f "$deps_config_stamp" ]] || [[ "$(cat "$deps_config_stamp")" != "$deps_config_key" ]]; then
     info "Resetting Android dependency cache for the corrected ABI/API configuration"
     rm -rf "$DEPS_BUILD" "$NVIM_BUILD"
-    printf '%s\\n' "$deps_config_key" > "$deps_config_stamp"
+    printf '%s\n' "$deps_config_key" > "$deps_config_stamp"
   fi
 
   step "Building host-side Neovim dependencies"
