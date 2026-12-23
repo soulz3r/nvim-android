@@ -93,8 +93,6 @@ prepare_ndk() {
   cat > "$NDK_TOOLCHAIN_WRAPPER" <<EOF
 set(ANDROID_HOST_TAG "linux-x86_64")
 set(CMAKE_ANDROID_NDK "$ANDROID_NDK_HOME")
-set(CMAKE_ANDROID_ARCH_ABI "$ABI")
-set(CMAKE_SYSTEM_VERSION "$MIN_API")
 set(ANDROID_ABI "$ABI")
 set(ANDROID_PLATFORM "android-$MIN_API")
 include("$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake")
@@ -139,22 +137,68 @@ build_neovim() {
   require_file "$HOST_NVIM_BUILD/bin/nvim"
   require_file "$HOST_NVIM_BUILD/lib/libnlua0.so"
 
+  step "Preparing FreeBSD dependency-build compatibility"
+  # Neovim 0.13's CMake dependency scripts assume GNU sed -i and use
+  # CMAKE_C_COMPILER directly for Lua's Makefile build. FreeBSD sed needs
+  # an explicit empty backup suffix; Lua also needs our Android-target wrapper.
+  python3 - "$NVIM_SRC/cmake.deps/cmake/Deps.cmake" \
+    "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" <<'PY'
+from pathlib import Path
+import sys
+
+deps_path = Path(sys.argv[1])
+lua_path = Path(sys.argv[2])
+
+def replace_once(path: Path, old: str, new: str) -> None:
+    content = path.read_text()
+    if old in content:
+        content = content.replace(old, new, 1)
+        path.write_text(content)
+    elif new not in content:
+        raise SystemExit(f"Unexpected Neovim dependency file contents: {path}")
+
+replace_once(
+    deps_path,
+    'set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")',
+    'if(NOT DEPS_C_COMPILER)\\n  set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")\\nendif()',
+)
+replace_once(
+    lua_path,
+    '/CC/s@gcc@${CMAKE_C_COMPILER}@',
+    '/CC/s@gcc@${DEPS_C_COMPILER}@',
+)
+PY
+
+  mkdir -p "$BUILD/host-tools"
+  cat > "$BUILD/host-tools/sed" <<'PY'
+#!/usr/bin/env python3
+import os
+import sys
+
+# BSD sed requires an explicit backup suffix after -i; GNU sed does not.
+args = []
+for arg in sys.argv[1:]:
+    args.extend(["-i", ""] if arg == "-i" else [arg])
+os.execv("/usr/bin/sed", ["sed", *args])
+PY
+  chmod 755 "$BUILD/host-tools/sed"
+
   step "Building Android ARM64 dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$DEPS_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
-    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
-    -DCMAKE_C_COMPILER="$ANDROID_CLANG_WRAPPER" \
+    -DANDROID_ABI="$ABI" \
+    -DANDROID_PLATFORM="android-$MIN_API" \
+    -DDEPS_C_COMPILER="$ANDROID_CLANG_WRAPPER" \
     -DUSE_BUNDLED_LUAJIT=OFF \
     -DUSE_BUNDLED_LUA=ON \
     -DCMAKE_BUILD_TYPE=Release
-  cmake --build "$DEPS_BUILD"
+  PATH="$BUILD/host-tools:$PATH" cmake --build "$DEPS_BUILD"
 
   step "Building Android ARM64 Neovim"
   cmake -S "$NVIM_SRC" -B "$NVIM_BUILD" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
-    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
+    -DANDROID_ABI="$ABI" \
+    -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
     -DLUA_PRG="$HOST_DEPS_PREFIX/bin/luajit" \
@@ -172,8 +216,8 @@ build_bridge() {
   step "Building JNI bridge"
   cmake -S "$ROOT/native" -B "$BUILD/native" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN_WRAPPER" \
-    -DCMAKE_ANDROID_ARCH_ABI:STRING="$ABI" \
-    -DCMAKE_SYSTEM_VERSION:STRING="$MIN_API" \
+    -DANDROID_ABI="$ABI" \
+    -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release
   cmake --build "$BUILD/native"
   require_file "$BUILD/native/libnvim_android.so"
