@@ -19,6 +19,7 @@ HOST_DEPS_BUILD="$BUILD/host-deps"
 HOST_DEPS_PREFIX="$HOST_DEPS_BUILD/usr"
 HOST_NVIM_BUILD="$BUILD/host-neovim"
 NVIM_BUILD="$BUILD/neovim"
+NDK_TOOLCHAIN_WRAPPER="$BUILD/android-ndk-toolchain.cmake"
 BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
 AAPT2="$BUILD_TOOLS/aapt2"
@@ -84,12 +85,19 @@ prepare_ndk() {
   require_exec "$clang"
   "$clang" --version >/dev/null
   export ANDROID_NDK_HOME
-  info "NDK compiler is executable under Linuxulator"
+  # NDK CMake toolchains do not recognize FreeBSD as a host OS. The NDK
+  # binaries are Linux x86_64 and run through FreeBSD's Linuxulator, so
+  # preseed the host tag before including Google's toolchain file.
+  cat > "$NDK_TOOLCHAIN_WRAPPER" <<EOF
+set(ANDROID_HOST_TAG "linux-x86_64")
+include("$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake")
+EOF
+  info "NDK compiler is executable under Linuxulator (linux-x86_64 host tools)"
 }
 
 build_neovim() {
   step "Building host generators and cross-compiling Neovim"
-  local toolchain="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+  local toolchain="$NDK_TOOLCHAIN_WRAPPER"
 
   # Neovim's cross-build needs host-native LuaJIT, nvim and libnlua0
   # to generate metadata. Build those first for the FreeBSD host.
@@ -141,7 +149,7 @@ build_neovim() {
 build_bridge() {
   step "Building JNI bridge"
   cmake -S "$ROOT/native" -B "$BUILD/native" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN_WRAPPER" \
     -DANDROID_ABI="$ABI" \
     -DANDROID_PLATFORM="android-$MIN_API" \
     -DCMAKE_BUILD_TYPE=Release
