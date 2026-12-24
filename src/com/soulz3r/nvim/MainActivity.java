@@ -370,17 +370,21 @@ public final class MainActivity extends Activity {
 
     private void importDocument(Uri uri) {
         try {
-            File directory = new File(getFilesDir(), "documents");
-            if (!directory.isDirectory() && !directory.mkdirs()) {
+            File documentsRoot = new File(getFilesDir(), "documents");
+            if (!documentsRoot.isDirectory() && !documentsRoot.mkdirs()) {
                 throw new IOException("Could not create private documents directory");
+            }
+            File directory = new File(documentsRoot,
+                    Long.toString(System.currentTimeMillis()));
+            if (!directory.mkdirs()) {
+                throw new IOException("Could not create private document workspace");
             }
             String displayName = queryDisplayName(uri);
             String safeName = displayName.replaceAll("[^A-Za-z0-9._-]", "_");
-            if (safeName.isEmpty()) {
+            if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
                 safeName = "document";
             }
-            File localFile = new File(directory,
-                    System.currentTimeMillis() + "-" + safeName);
+            File localFile = new File(directory, safeName);
             try (InputStream input = getContentResolver().openInputStream(uri);
                  OutputStream output = new FileOutputStream(localFile)) {
                 if (input == null) {
