@@ -424,6 +424,18 @@ public final class NvimInputView extends View {
             resetCursorBlink();
             return;
         }
+        if ("popupmenu_hide".equals(name)) {
+            popupVisible = false;
+            popupItems.clear();
+            popupSelected = -1;
+            invalidate();
+            return;
+        }
+        if ("cmdline_block_hide".equals(name)) {
+            commandBlockLines.clear();
+            invalidate();
+            return;
+        }
 
         // A redraw event can carry more than one argument set. For example,
         // Neovim batches several grid_line or hl_attr_define updates together.
@@ -513,11 +525,6 @@ public final class NvimInputView extends View {
                     popupSelected = asInt(args.get(0), -1);
                 }
                 break;
-            case "popupmenu_hide":
-                popupVisible = false;
-                popupItems.clear();
-                popupSelected = -1;
-                break;
             case "cmdline_show":
                 if (args.size() >= 6) {
                     commandLineText = chunksToText(args.get(0));
@@ -564,9 +571,6 @@ public final class NvimInputView extends View {
                 if (!args.isEmpty()) {
                     commandBlockLines.add(chunksToText(args.get(0)));
                 }
-                break;
-            case "cmdline_block_hide":
-                commandBlockLines.clear();
                 break;
             case "mode_info_set":
                 if (args.size() >= 2) {
