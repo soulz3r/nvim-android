@@ -86,6 +86,8 @@ public final class NvimInputView extends View {
     private MouseSink mouseSink;
     private boolean touchPressed;
     private boolean touchScrolling;
+    private boolean touchMousePressed;
+    private float touchStartX;
     private float touchStartY;
     private float touchLastY;
     private float touchScrollRemainder;
@@ -153,6 +155,16 @@ public final class NvimInputView extends View {
         int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
         int row = Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight)));
         mouseSink.send("left", action, "", 1, row, column);
+    }
+
+    private void sendMouseWheel(String direction, float x, float y) {
+        if (mouseSink == null || gridColumns < 1 || gridRows < 1
+                || cellWidth <= 0f || cellHeight <= 0f) {
+            return;
+        }
+        int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
+        int row = Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight)));
+        mouseSink.send("wheel", direction, "", 1, row, column);
     }
 
     /** Called from the JNI reader thread. Parsing and drawing happen on UI thread. */
@@ -756,44 +768,50 @@ public final class NvimInputView extends View {
                 requestFocus();
                 touchPressed = true;
                 touchScrolling = false;
+                touchMousePressed = false;
+                touchStartX = event.getX();
                 touchStartY = event.getY();
-                touchLastY = event.getY();
+                touchLastY = touchStartY;
                 touchScrollRemainder = 0f;
-                sendMouse("press", event.getX(), event.getY());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (touchPressed) {
+                    float x = event.getX();
                     float y = event.getY();
                     float delta = y - touchLastY;
                     if (!touchScrolling && Math.abs(y - touchStartY)
                             > 12f * getResources().getDisplayMetrics().density) {
                         touchScrolling = true;
-                        sendMouse("release", event.getX(), touchStartY);
                     }
                     if (touchScrolling) {
                         touchScrollRemainder += delta;
                         float threshold = Math.max(12f, cellHeight);
                         while (Math.abs(touchScrollRemainder) >= threshold) {
                             String direction = touchScrollRemainder < 0f ? "up" : "down";
-                            if (mouseSink != null) {
-                                mouseSink.send("wheel", direction, "", 1,
-                                        Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight))),
-                                        Math.max(0, Math.min(gridColumns - 1, (int) (event.getX() / cellWidth))));
-                            }
-                            touchScrollRemainder += touchScrollRemainder < 0f ? threshold : -threshold;
+                            sendMouseWheel(direction, x, y);
+                            touchScrollRemainder += touchScrollRemainder < 0f
+                                    ? threshold : -threshold;
                         }
                     } else {
-                        sendMouse("drag", event.getX(), y);
+                        if (!touchMousePressed) {
+                            sendMouse("press", touchStartX, touchStartY);
+                            touchMousePressed = true;
+                        }
+                        sendMouse("drag", x, y);
                     }
                     touchLastY = y;
                 }
                 return true;
             case MotionEvent.ACTION_UP:
                 if (touchPressed && !touchScrolling) {
+                    if (!touchMousePressed) {
+                        sendMouse("press", event.getX(), event.getY());
+                    }
                     sendMouse("release", event.getX(), event.getY());
                 }
                 touchPressed = false;
                 touchScrolling = false;
+                touchMousePressed = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (manager != null) {
@@ -802,11 +820,20 @@ public final class NvimInputView extends View {
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (touchPressed && !touchScrolling) {
+                if (touchPressed && touchMousePressed) {
                     sendMouse("release", event.getX(), event.getY());
                 }
                 touchPressed = false;
                 touchScrolling = false;
+                touchMousePressed = false;
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (touchPressed && touchMousePressed) {
+                    sendMouse("release", event.getX(), event.getY());
+                }
+                touchPressed = false;
+                touchScrolling = false;
+                touchMousePressed = false;
                 return true;
             default:
                 return true;
