@@ -83,6 +83,8 @@ public final class NvimInputView extends View {
         int blinkWait;
         int blinkOn;
         int blinkOff;
+        int attrId;
+        boolean hasAttrId;
     }
 
     private static final class Highlight {
@@ -852,6 +854,11 @@ public final class NvimInputView extends View {
         style.blinkWait = Math.max(0, asInt(value.get("blinkwait"), 0));
         style.blinkOn = Math.max(0, asInt(value.get("blinkon"), 0));
         style.blinkOff = Math.max(0, asInt(value.get("blinkoff"), 0));
+        Object attrId = value.get("attr_id");
+        if (attrId instanceof Number) {
+            style.attrId = ((Number) attrId).intValue();
+            style.hasAttrId = true;
+        }
         return style;
     }
 
@@ -1173,10 +1180,31 @@ public final class NvimInputView extends View {
             background = swap;
         }
 
-        float left = (originColumn + cursorColumn) * cellWidth;
-        float top = (originRow + cursorRow) * cellHeight;
         CursorStyle cursor = cursorStyleEnabled
                 ? cursorStyles.get(currentModeIndex) : null;
+        if (cursor != null && cursor.hasAttrId) {
+            if (cursor.attrId == 0) {
+                int swap = foreground;
+                foreground = background;
+                background = swap;
+            } else {
+                Highlight cursorHighlight = highlights.get(cursor.attrId);
+                if (cursorHighlight != null) {
+                    foreground = cursorHighlight.hasForeground
+                            ? cursorHighlight.foreground : defaultForeground;
+                    background = cursorHighlight.hasBackground
+                            ? cursorHighlight.background : defaultBackground;
+                    if (cursorHighlight.reverse) {
+                        int swap = foreground;
+                        foreground = background;
+                        background = swap;
+                    }
+                }
+            }
+        }
+
+        float left = (originColumn + cursorColumn) * cellWidth;
+        float top = (originRow + cursorRow) * cellHeight;
         String shape = cursor == null ? "block" : cursor.shape;
         float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
         float cursorLeft = left;
