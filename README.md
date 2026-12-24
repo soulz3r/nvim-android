@@ -1,6 +1,6 @@
 # Neovim Android
 
-A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`, launches the real Neovim executable as an embedded process, attaches an Android UI through Neovim's MessagePack-RPC `ext_linegrid` protocol, and forwards Android IME and hardware-key input to `nvim_input()`.
+A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`, launches the real Neovim executable as an embedded process, and attaches an Android Canvas UI through Neovim's MessagePack-RPC line-grid, multigrid, popup-menu and command-line UI protocols. Android IME, hardware keys, clipboard and document access are integrated with the editor.
 
 ## Current implementation
 
