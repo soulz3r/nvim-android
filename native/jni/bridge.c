@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jni.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <poll.h>
 #include <signal.h>
@@ -356,7 +357,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   int actions_ready = 0;
   int error = 0;
 
-  if (pipe(to_child) != 0 || pipe(from_child) != 0) {
+  if (pipe2(to_child, O_CLOEXEC) != 0 || pipe2(from_child, O_CLOEXEC) != 0) {
     error = errno;
     goto fail;
   }
