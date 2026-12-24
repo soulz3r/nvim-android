@@ -56,6 +56,7 @@ public final class MainActivity extends Activity {
     private final Runnable syncDocumentRunnable = this::syncDocumentToUri;
     private Uri currentDocumentUri;
     private File currentDocumentFile;
+    private boolean currentDocumentWritable;
     private FileObserver documentObserver;
     private File clipboardDirectory;
     private FileObserver clipboardObserver;
@@ -365,10 +366,11 @@ public final class MainActivity extends Activity {
             // Some document providers grant access only for the current activity.
         }
 
-        new Thread(() -> importDocument(uri), "document-import").start();
+        boolean writable = (grantFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
+        new Thread(() -> importDocument(uri, writable), "document-import").start();
     }
 
-    private void importDocument(Uri uri) {
+    private void importDocument(Uri uri, boolean writable) {
         try {
             File documentsRoot = new File(getFilesDir(), "documents");
             if (!documentsRoot.isDirectory() && !documentsRoot.mkdirs()) {
@@ -404,6 +406,7 @@ public final class MainActivity extends Activity {
                 }
                 currentDocumentUri = uri;
                 currentDocumentFile = localFile;
+                currentDocumentWritable = writable;
                 getPreferences(MODE_PRIVATE).edit()
                         .putString("document_uri", uri.toString())
                         .putString("document_path", localFile.getAbsolutePath())
@@ -471,6 +474,7 @@ public final class MainActivity extends Activity {
         }
         currentDocumentUri = uri;
         currentDocumentFile = file;
+        currentDocumentWritable = hasWrite;
         pendingOpenPath = file.getAbsolutePath();
         watchDocumentFile();
         if (!hasWrite) {
@@ -490,6 +494,11 @@ public final class MainActivity extends Activity {
     private void saveDocument() {
         if (currentDocumentUri == null || currentDocumentFile == null) {
             Toast.makeText(this, "Open a document first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!currentDocumentWritable) {
+            Toast.makeText(this, "The selected document provider granted read-only access",
+                    Toast.LENGTH_SHORT).show();
             return;
         }
         if (!nvimStarted || !inputView.sendCommand("write")) {
@@ -530,7 +539,8 @@ public final class MainActivity extends Activity {
     private void syncDocumentToUri() {
         Uri uri = currentDocumentUri;
         File file = currentDocumentFile;
-        if (destroyed || uri == null || file == null || !file.isFile()) {
+        if (destroyed || !currentDocumentWritable
+                || uri == null || file == null || !file.isFile()) {
             return;
         }
         new Thread(() -> {
