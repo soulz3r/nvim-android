@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -89,6 +90,12 @@ public final class NvimInputView extends View {
     private boolean touchMousePressed;
     private float touchStartX;
     private float touchStartY;
+    private final Runnable longPressRunnable = () -> {
+        if (touchPressed && !touchScrolling && !touchMousePressed) {
+            sendMouse("press", touchStartX, touchStartY);
+            touchMousePressed = true;
+        }
+    };
     private float touchLastY;
     private float touchScrollRemainder;
     private byte[] pending = new byte[8192];
@@ -773,16 +780,29 @@ public final class NvimInputView extends View {
                 touchStartY = event.getY();
                 touchLastY = touchStartY;
                 touchScrollRemainder = 0f;
+                postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (touchPressed) {
                     float x = event.getX();
                     float y = event.getY();
                     float delta = y - touchLastY;
-                    if (!touchScrolling && Math.abs(y - touchStartY)
-                            > 12f * getResources().getDisplayMetrics().density) {
-                        touchScrolling = true;
+                    float dx = x - touchStartX;
+                    float dy = y - touchStartY;
+                    float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+
+                    if (!touchScrolling && !touchMousePressed
+                            && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
+                        removeCallbacks(longPressRunnable);
+                        if (Math.abs(dy) >= Math.abs(dx)) {
+                            touchScrolling = true;
+                            touchScrollRemainder = 0f;
+                        } else {
+                            sendMouse("press", touchStartX, touchStartY);
+                            touchMousePressed = true;
+                        }
                     }
+
                     if (touchScrolling) {
                         touchScrollRemainder += delta;
                         float threshold = Math.max(12f, cellHeight);
@@ -792,17 +812,14 @@ public final class NvimInputView extends View {
                             touchScrollRemainder += touchScrollRemainder < 0f
                                     ? threshold : -threshold;
                         }
-                    } else {
-                        if (!touchMousePressed) {
-                            sendMouse("press", touchStartX, touchStartY);
-                            touchMousePressed = true;
-                        }
+                    } else if (touchMousePressed) {
                         sendMouse("drag", x, y);
                     }
                     touchLastY = y;
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                removeCallbacks(longPressRunnable);
                 if (touchPressed && !touchScrolling) {
                     if (!touchMousePressed) {
                         sendMouse("press", event.getX(), event.getY());
@@ -820,6 +837,7 @@ public final class NvimInputView extends View {
                 performClick();
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPressRunnable);
                 if (touchPressed && touchMousePressed) {
                     sendMouse("release", event.getX(), event.getY());
                 }
@@ -828,6 +846,7 @@ public final class NvimInputView extends View {
                 touchMousePressed = false;
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
+                removeCallbacks(longPressRunnable);
                 if (touchPressed && touchMousePressed) {
                     sendMouse("release", event.getX(), event.getY());
                 }
