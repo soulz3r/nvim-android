@@ -360,6 +360,13 @@ public final class MainActivity extends Activity {
 
             runOnUiThread(() -> {
                 if (destroyed || generation != documentImportGeneration.get()) {
+                    new Thread(() -> {
+                        try {
+                            deleteRecursively(directory);
+                        } catch (IOException ignored) {
+                            // The newer selection remains authoritative.
+                        }
+                    }, "document-import-cleanup").start();
                     return;
                 }
                 currentDocumentUri = uri;
