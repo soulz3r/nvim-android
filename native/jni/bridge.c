@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -199,6 +200,58 @@ static void *read_nvim_output(void *unused) {
   return NULL;
 }
 
+static int wait_for_child(pid_t pid, long timeout_ms) {
+  struct timespec deadline;
+  struct timespec now;
+  const struct timespec interval = {0, 10L * 1000L * 1000L};
+
+  if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
+    return -1;
+  }
+  deadline.tv_sec += timeout_ms / 1000L;
+  deadline.tv_nsec += (timeout_ms % 1000L) * 1000000L;
+  if (deadline.tv_nsec >= 1000000000L) {
+    deadline.tv_sec += 1;
+    deadline.tv_nsec -= 1000000000L;
+  }
+
+  for (;;) {
+    pid_t result = waitpid(pid, NULL, WNOHANG);
+    if (result == pid || (result < 0 && errno == ECHILD)) {
+      return 0;
+    }
+    if (result < 0 && errno != EINTR) {
+      return -1;
+    }
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+      return -1;
+    }
+    if (now.tv_sec > deadline.tv_sec
+        || (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
+      return 1;
+    }
+
+    struct timespec remaining = interval;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+    }
+  }
+}
+
+static void terminate_child(pid_t pid) {
+  if (pid <= 0 || wait_for_child(pid, 200) == 0) {
+    return;
+  }
+
+  (void)kill(pid, SIGTERM);
+  if (wait_for_child(pid, 500) == 0) {
+    return;
+  }
+
+  (void)kill(pid, SIGKILL);
+  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+  }
+}
+
 static void stop_nvim(void) {
   atomic_store(&stopping, 1);
   pthread_mutex_lock(&write_mutex);
@@ -207,10 +260,9 @@ static void stop_nvim(void) {
   ui_rows = 0;
   close_fd(&nvim_stdin);
   if (nvim_pid > 0) {
-    (void)kill(nvim_pid, SIGTERM);
-    while (waitpid(nvim_pid, NULL, 0) < 0 && errno == EINTR) {
-    }
+    pid_t child = nvim_pid;
     nvim_pid = -1;
+    terminate_child(child);
   }
   pthread_mutex_unlock(&write_mutex);
 
