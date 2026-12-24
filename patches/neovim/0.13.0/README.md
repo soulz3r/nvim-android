@@ -16,6 +16,7 @@ expected context.
 | 0003 | Exclude the target-side `nlua0` module from the default Android build; host code generation uses the host module. |
 | 0004 | Pass the bundled Lua include/library paths to luv's CMake build. |
 | 0005 | Normalize bundled libuv include/library settings for the pinned dependency build. |
+| 0006 | Let Lua, query, Markdown and help filetype plugins load without parser binaries; preserve parser-backed features when a grammar is installed. |
 
 Do not edit `third_party/neovim` directly. Update the upstream pin and this
 patch series together, then verify the complete Linux APK build and the
