@@ -2416,6 +2416,7 @@ public final class NvimInputView extends View {
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPressRunnable);
                 boolean openContextMenu = touchPressed && longPressTriggered;
+                boolean showKeyboard = !openContextMenu && !touchScrolling;
                 if (touchCommandBlock && longPressTriggered && longPressMoved) {
                     updateCommandBlockSelectionFocus(event.getX(), event.getY());
                 }
@@ -2432,6 +2433,7 @@ public final class NvimInputView extends View {
                         sendMouse("release", event.getX(), event.getY());
                     }
                 }
+                if (openContextMenu) {
                     selectionContextIsCommandBlock = touchCommandBlock;
                     if (!longPressMoved && !touchCommandBlock) {
                         send("viw");
@@ -2446,7 +2448,7 @@ public final class NvimInputView extends View {
                 longPressMoved = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (manager != null) {
+                if (manager != null && showKeyboard) {
                     manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
                 }
                 performClick();
