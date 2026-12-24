@@ -124,5 +124,6 @@ jobs:
             --manifest AndroidManifest.xml \
             -I "$ANDROID_JAR" \
             -R build/resources.zip \
+            --auto-add-overlay \
             --version-code 2 \
             --version-name 0.0.2
