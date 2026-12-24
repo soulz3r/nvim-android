@@ -1390,6 +1390,33 @@ public final class NvimInputView extends View {
             }
 
             @Override
+            public boolean deleteSurroundingTextInCodePoints(
+                    int beforeLength, int afterLength) {
+                boolean result = super.deleteSurroundingTextInCodePoints(
+                        beforeLength, afterLength);
+
+                int removedFromComposition = 0;
+                if (beforeLength > 0 && !composingText.isEmpty()) {
+                    int compositionLength =
+                            composingText.codePointCount(0, composingText.length());
+                    removedFromComposition = Math.min(beforeLength, compositionLength);
+                    int start = composingText.offsetByCodePoints(
+                            composingText.length(), -removedFromComposition);
+                    composingText = composingText.substring(0, start);
+                    if (removedFromComposition > 0) {
+                        sendKeys("<BS>", removedFromComposition);
+                    }
+                }
+                if (beforeLength > removedFromComposition) {
+                    sendKeys("<BS>", beforeLength - removedFromComposition);
+                }
+                if (afterLength > 0) {
+                    sendKeys("<Del>", afterLength);
+                }
+                return result;
+            }
+
+            @Override
             public boolean sendKeyEvent(KeyEvent event) {
                 return handleHardwareKey(event);
             }
