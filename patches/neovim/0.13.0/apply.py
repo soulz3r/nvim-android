@@ -13,6 +13,7 @@ PATCH_SERIES = (
     "0003-exclude-android-host-nlua",
     "0004-bundled-lua-for-luv",
     "0005-normalize-bundled-libuv",
+    "0006-optional-treesitter-ftplugins",
 )
 
 
@@ -102,12 +103,95 @@ endif()"""
     path.write_text("\n".join(lines) + "\n")
 
 
+def patch_optional_treesitter_ftplugins(source: Path) -> None:
+    # The APK contains Neovim's Tree-sitter runtime API but not grammar
+    # parser binaries. Keep normal filetype support usable without parsers.
+    lua = source / "runtime/ftplugin/lua.lua"
+    replace_once(
+        lua,
+        "vim.treesitter.start()\n",
+        "local treesitter_ok = pcall(vim.treesitter.start)\n",
+    )
+    replace_once(
+        lua,
+        "vim.wo[0][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'\n",
+        "if treesitter_ok then\n"
+        "  vim.wo[0][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'\n"
+        "end\n",
+    )
+    replace_once(
+        lua,
+        "  .. '\\n call v:lua.vim.treesitter.stop()'\n",
+        "  .. (treesitter_ok and '\\n call v:lua.vim.treesitter.stop()' or '')\n",
+    )
+
+    query = source / "runtime/ftplugin/query.lua"
+    replace_once(
+        query,
+        "vim.treesitter.start()\n",
+        "local treesitter_ok = pcall(vim.treesitter.start)\n",
+    )
+    replace_once(
+        query,
+        "vim.bo.omnifunc = vim.treesitter.query.omnifunc\n",
+        "if treesitter_ok then\n"
+        "  vim.bo.omnifunc = vim.treesitter.query.omnifunc\n"
+        "end\n",
+    )
+    replace_once(
+        query,
+        "if not vim.b.disable_query_linter and #query_lint_on > 0 then",
+        "if treesitter_ok and not vim.b.disable_query_linter and #query_lint_on > 0 then",
+    )
+    replace_once(
+        query,
+        "vim.b.undo_ftplugin = vim.b.undo_ftplugin .. ' | call v:lua.vim.treesitter.stop()'",
+        "if treesitter_ok then\n"
+        "  vim.b.undo_ftplugin = vim.b.undo_ftplugin .. ' | call v:lua.vim.treesitter.stop()'\n"
+        "end",
+    )
+
+    markdown = source / "runtime/ftplugin/markdown.lua"
+    replace_once(
+        markdown,
+        "vim.treesitter.start()\n",
+        "local treesitter_ok = pcall(vim.treesitter.start)\n",
+    )
+    replace_once(
+        markdown,
+        "vim.keymap.set('n', 'gO', function()",
+        "if treesitter_ok then\n"
+        "vim.keymap.set('n', 'gO', function()",
+    )
+    replace_once(
+        markdown,
+        "vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')",
+        "end\n\nvim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')",
+    )
+    replace_once(
+        markdown,
+        "  .. '\\n call v:lua.vim.treesitter.stop()'",
+        "  .. (treesitter_ok and '\\n call v:lua.vim.treesitter.stop()' or '')",
+    )
+
+    help = source / "runtime/ftplugin/help.lua"
+    replace_once(
+        help,
+        "vim.treesitter.start()\n",
+        "local treesitter_ok = pcall(vim.treesitter.start)\n"
+        "if not treesitter_ok then\n"
+        "  return\n"
+        "end\n",
+    )
+
+
 PATCHES = {
     PATCH_SERIES[0]: patch_dependency_compiler,
     PATCH_SERIES[1]: patch_lua_cross_compiler,
     PATCH_SERIES[2]: patch_android_host_nlua,
     PATCH_SERIES[3]: patch_bundled_lua_for_luv,
     PATCH_SERIES[4]: patch_bundled_libuv,
+    PATCH_SERIES[5]: patch_optional_treesitter_ftplugins,
 }
 
 
