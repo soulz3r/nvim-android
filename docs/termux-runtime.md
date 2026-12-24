@@ -92,6 +92,7 @@ This is the gating decision for the runtime project. The selected build-host arc
 Once a custom bootstrap exists, the process launcher must supply a deliberate environment rather than blindly inheriting the Android app environment. At minimum, the runtime integration needs to define:
 
 - `HOME` and `PREFIX`;
+- `TERMUX_APP__DATA_DIR` from Android `ApplicationInfo.dataDir`, plus `TERMUX_APP__LEGACY_DATA_DIR` only when the legacy alias is accessible;
 - `PATH=$PREFIX/bin` only; Android system tools are invoked by absolute path. Keep this contract until package execution is validated;
 - `TMPDIR`;
 - `LD_LIBRARY_PATH` remains explicitly empty in the current contract; package libraries must use the validated absolute `DT_RUNPATH` strategy;
