@@ -1750,16 +1750,28 @@ public final class NvimInputView extends View {
                 removeCallbacks(longPressRunnable);
                 boolean openContextMenu = touchPressed && longPressTriggered;
                 if (touchPressed && !touchScrolling) {
-                    if (!touchMousePressed) {
+                    if (longPressTriggered && longPressMoved) {
+                        // ACTION_UP can carry a newer position than the last
+                        // ACTION_MOVE. Deliver it before release so Neovim's
+                        // mouse selection ends exactly where the finger lifts.
+                        sendMouse("drag", event.getX(), event.getY());
+                    } else if (!touchMousePressed) {
                         sendMouse("press", event.getX(), event.getY());
                     }
-                    sendMouse("release", event.getX(), event.getY());
+                    if (touchMousePressed || !longPressTriggered) {
+                        sendMouse("release", event.getX(), event.getY());
+                    }
                 }
                 if (openContextMenu) {
                     if (!longPressMoved) {
+                        // A stationary long-press selects the word under the
+                        // pointer. A dragged long-press keeps Neovim's mouse
+                        // selection instead of replacing it.
                         send("viw");
                     }
-                    showTouchContextMenu(touchStartX, touchStartY);
+                    // Show actions only after the selection gesture is
+                    // complete, using the finger's release position.
+                    showTouchContextMenu(event.getX(), event.getY());
                 }
                 touchPressed = false;
                 touchScrolling = false;
