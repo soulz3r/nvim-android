@@ -53,7 +53,7 @@ class TermuxBootstrapPatchTest(unittest.TestCase):
 
     def test_fails_closed_when_upstream_changes(self) -> None:
         properties = self.source / "scripts/properties.sh"
-        properties.write_text('TERMUX_APP__PACKAGE_NAME="unknown"\\n')
+        properties.write_text('TERMUX_APP__PACKAGE_NAME="unknown"\n')
         with self.assertRaisesRegex(RuntimeError, "expected one upstream assignment"):
             PATCH.apply_properties(self.source)
 
