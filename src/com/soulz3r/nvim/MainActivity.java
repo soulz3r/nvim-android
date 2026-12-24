@@ -218,8 +218,8 @@ public final class MainActivity extends Activity {
             clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         }
         if (clipboardManager != null) {
-            lastClipboardText = text;
             clipboardManager.setPrimaryClip(ClipData.newPlainText("Neovim", text));
+            updateClipboardInput();
         }
     }
 
