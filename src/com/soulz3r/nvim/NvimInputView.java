@@ -72,6 +72,17 @@ public final class NvimInputView extends View {
 
     private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
+
+    /*
+     * Neovim's built-in intro needs at least 50 columns and about 21 rows.
+     * Keep a little room beyond those thresholds so statuslines and rounding
+     * cannot make the intro disappear on compact phone displays.
+     */
+    private static final int STARTUP_TARGET_COLUMNS = 52;
+    private static final int STARTUP_TARGET_ROWS = 23;
+    private static final float PREFERRED_TEXT_SIZE_SP = 15f;
+    private static final float MIN_TEXT_SIZE_DP = 9.5f;
+
     private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_CONTAINER_ITEMS = 100000;
     private static final int MAX_GRID_CELLS = 262144;
@@ -289,17 +300,81 @@ public final class NvimInputView extends View {
         setBackgroundColor(DEFAULT_BG);
 
         textPaint.setColor(DEFAULT_FG);
-        textPaint.setTextSize(15f * getResources().getDisplayMetrics().scaledDensity);
         textPaint.setTypeface(Typeface.MONOSPACE);
         textPaint.setSubpixelText(true);
-
-        Paint.FontMetrics metrics = textPaint.getFontMetrics();
-        cellWidth = Math.max(1f, textPaint.measureText("M"));
-        cellHeight = Math.max(1f, metrics.descent - metrics.ascent + metrics.leading);
-        baselineOffset = -metrics.ascent;
+        updateCellMetrics(0, 0);
         fillPaint.setStyle(Paint.Style.FILL);
         linePaint.setStyle(Paint.Style.STROKE);
         linePaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
+    }
+
+    /**
+     * Chooses the largest readable font that leaves enough grid cells for
+     * Neovim's native intro screen. The intro is intentionally suppressed by
+     * Neovim when the grid is too narrow or too short, so sizing the Android
+     * view from a fixed font size is not sufficient on phones.
+     */
+    private void updateCellMetrics(int availableWidth, int availableHeight) {
+        android.util.DisplayMetrics display =
+                getResources().getDisplayMetrics();
+        float minimumSize = MIN_TEXT_SIZE_DP * display.density;
+        float preferredSize = PREFERRED_TEXT_SIZE_SP * display.scaledDensity;
+        float selectedSize = preferredSize;
+
+        if (availableWidth > 0 && availableHeight > 0) {
+            textPaint.setTextSize(minimumSize);
+            if (fitsStartupGrid(availableWidth, availableHeight)) {
+                float low = minimumSize;
+                float high = Math.max(minimumSize, preferredSize);
+
+                // Find the largest size that still gives the startup grid
+                // enough columns and rows. A fixed number of iterations is
+                // deterministic and more than precise enough for pixel sizing.
+                for (int iteration = 0; iteration < 16; iteration++) {
+                    float candidate = (low + high) * 0.5f;
+                    textPaint.setTextSize(candidate);
+                    if (fitsStartupGrid(availableWidth, availableHeight)) {
+                        low = candidate;
+                    } else {
+                        high = candidate;
+                    }
+                }
+                selectedSize = low;
+            } else {
+                // Extremely compact windows still get the smallest supported
+                // text size instead of silently shrinking the Neovim grid.
+                selectedSize = minimumSize;
+            }
+        }
+
+        textPaint.setTextSize(selectedSize);
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        float lineHeight = Math.max(1f,
+                metrics.descent - metrics.ascent + metrics.leading);
+        cellWidth = measureCellWidth();
+        cellHeight = Math.max(1f, (float) Math.ceil(lineHeight));
+        baselineOffset = (cellHeight - lineHeight) * 0.5f - metrics.ascent;
+    }
+
+    private boolean fitsStartupGrid(int availableWidth, int availableHeight) {
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        float lineHeight = Math.max(1f,
+                metrics.descent - metrics.ascent + metrics.leading);
+        float candidateCellWidth = measureCellWidth();
+        return availableWidth / candidateCellWidth >= STARTUP_TARGET_COLUMNS
+                && availableHeight / lineHeight >= STARTUP_TARGET_ROWS;
+    }
+
+    /*
+     * The intro logo uses box-drawing characters. Include their measured
+     * fallback-font advances when defining a terminal cell, rather than
+     * assuming every Android monospace fallback has the same width as "M".
+     */
+    private float measureCellWidth() {
+        return Math.max(1f, Math.max(textPaint.measureText("M"),
+                Math.max(textPaint.measureText("│"),
+                        Math.max(textPaint.measureText("╲"),
+                                textPaint.measureText("─")))));
     }
 
     public void setInputSink(InputSink sink) {
@@ -1069,7 +1144,9 @@ public final class NvimInputView extends View {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        updateCellMetrics(width, height);
         sendCurrentSize();
+        invalidate();
     }
 
     private void sendCurrentSize() {
@@ -1303,6 +1380,20 @@ public final class NvimInputView extends View {
         canvas.restoreToCount(popupSave);
     }
 
+    private void drawCellGlyph(Canvas canvas, String glyph,
+                               float cellLeft, float baseline) {
+        float glyphWidth = textPaint.measureText(glyph);
+        float drawX = cellLeft;
+        // Center single-cell fallback glyphs so the intro's box-drawing logo
+        // stays aligned even when Android's fallback font has a different
+        // advance from the primary monospace font. Wide graphemes keep their
+        // leading edge so they can occupy their full Neovim cell span.
+        if (glyphWidth <= cellWidth * 1.25f) {
+            drawX += Math.max(0f, (cellWidth - glyphWidth) * 0.5f);
+        }
+        canvas.drawText(glyph, drawX, baseline, textPaint);
+    }
+
     private void drawGrid(Canvas canvas, int grid, float originColumn,
                           float originRow, boolean opaqueBackground) {
         Cell[][] cells = grids.get(grid);
@@ -1350,7 +1441,7 @@ public final class NvimInputView extends View {
                 textPaint.setTextSkewX(style != null && style.italic ? -0.22f : 0f);
                 if ((style == null || !style.conceal)
                         && cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
-                    canvas.drawText(cell.text, left, baseline, textPaint);
+                    drawCellGlyph(canvas, cell.text, left, baseline);
                 }
                 textPaint.setAlpha(255);
                 if (style != null && (style.underline || style.undercurl
@@ -1481,7 +1572,7 @@ public final class NvimInputView extends View {
                     ? cursorStyle.bold : cellStyle != null && cellStyle.bold);
             textPaint.setTextSkewX(cursorStyle != null && cursorStyle.italic
                     ? -0.22f : cellStyle != null && cellStyle.italic ? -0.22f : 0f);
-            canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+            drawCellGlyph(canvas, cell.text, left, top + baselineOffset);
             textPaint.setFakeBoldText(false);
             textPaint.setTextSkewX(0f);
         }
