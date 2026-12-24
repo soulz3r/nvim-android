@@ -284,7 +284,7 @@ public final class RuntimeManager {
             String temporary = temporaryDirectory.getAbsolutePath();
             File prefixBin = new File(prefixDirectory, "bin");
             File bash = new File(prefixBin, "bash");
-            File termuxExec = new File(prefixDirectory, "lib/libtermux-exec.so");
+            File termuxExec = new File(prefixDirectory, "lib/libtermux-exec-ld-preload.so");
             values.put("VIMRUNTIME", runtimePath);
             values.put("PREFIX", prefix);
             values.put("HOME", home);
