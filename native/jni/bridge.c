@@ -419,7 +419,6 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
 
   char *const argv[] = {
     (char *)exe, (char *)"--embed",
-    (char *)"--cmd", (char *)"set mouse=a",
     (char *)"--cmd", (char *)"lua vim.fn.chdir(vim.env.HOME)",
     (char *)"--cmd",
     (char *)"lua local p=vim.env.NVIM_ANDROID_CLIPBOARD_DIR .. '/provider.lua'; if vim.fn.filereadable(p)==1 then dofile(p) end",
