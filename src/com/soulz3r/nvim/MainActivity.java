@@ -12,11 +12,15 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
 
 public final class MainActivity extends Activity {
+    private static final String RUNTIME_VERSION = "neovim-0.13.0";
+
     static {
         System.loadLibrary("nvim_android");
     }
@@ -79,9 +83,7 @@ public final class MainActivity extends Activity {
     private void startNeovim() {
         new Thread(() -> {
             try {
-                File appRoot = new File(getFilesDir(), "neovim");
-                File runtime = new File(appRoot, "runtime");
-                copyAssetTree("neovim/runtime", runtime);
+                File runtime = installRuntime();
 
                 File home = new File(getFilesDir(), "home");
                 File config = new File(home, ".config");
@@ -197,6 +199,119 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (nvimStarted) {
             showSystemKeyboard();
+        }
+    }
+
+    private File installRuntime() throws IOException {
+        File appRoot = new File(getFilesDir(), "neovim");
+        if (!appRoot.isDirectory() && !appRoot.mkdirs()) {
+            throw new IOException("Could not create " + appRoot);
+        }
+
+        File runtime = new File(appRoot, "runtime");
+        File marker = new File(appRoot, "runtime.version");
+        File staging = new File(appRoot, "runtime.installing");
+        File backup = new File(appRoot, "runtime.previous");
+
+        if (backup.exists()) {
+            if (!runtime.exists()) {
+                if (!backup.renameTo(runtime)) {
+                    throw new IOException("Could not recover the previous Neovim runtime");
+                }
+            } else {
+                deleteRecursively(backup);
+            }
+        }
+
+        if (runtime.isDirectory() && marker.isFile()
+                && RUNTIME_VERSION.equals(readRuntimeVersion(marker))) {
+            deleteRecursively(staging);
+            return runtime;
+        }
+
+        deleteRecursively(staging);
+        if (!staging.mkdirs()) {
+            throw new IOException("Could not create runtime staging directory");
+        }
+
+        boolean previousRuntimeMoved = false;
+        boolean newRuntimeInstalled = false;
+        try {
+            copyAssetTree("neovim/runtime", staging);
+
+            if (runtime.exists()) {
+                if (!runtime.renameTo(backup)) {
+                    throw new IOException("Could not move the previous Neovim runtime");
+                }
+                previousRuntimeMoved = true;
+            }
+
+            if (!staging.renameTo(runtime)) {
+                throw new IOException("Could not install the Neovim runtime");
+            }
+            newRuntimeInstalled = true;
+
+            File markerTemporary = new File(appRoot, "runtime.version.tmp");
+            try (FileOutputStream output = new FileOutputStream(markerTemporary)) {
+                output.write((RUNTIME_VERSION + "\n").getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+
+            if (marker.exists() && !marker.delete()) {
+                throw new IOException("Could not replace the Neovim runtime version marker");
+            }
+            if (!markerTemporary.renameTo(marker)) {
+                throw new IOException("Could not commit the Neovim runtime version marker");
+            }
+        } catch (IOException failure) {
+            if (newRuntimeInstalled) {
+                try {
+                    deleteRecursively(runtime);
+                } catch (IOException ignored) {
+                    // Preserve the original installation error.
+                }
+            }
+            if (previousRuntimeMoved && backup.exists()) {
+                backup.renameTo(runtime);
+            }
+            try {
+                deleteRecursively(staging);
+            } catch (IOException ignored) {
+                // A later launch will clean the staging directory.
+            }
+            throw failure;
+        }
+
+        deleteRecursively(backup);
+        return runtime;
+    }
+
+    private String readRuntimeVersion(File marker) throws IOException {
+        try (InputStream input = new FileInputStream(marker)) {
+            byte[] data = new byte[64];
+            int count = input.read(data);
+            if (count < 0 || input.read() != -1) {
+                return "";
+            }
+            return new String(data, 0, count, StandardCharsets.UTF_8).trim();
+        }
+    }
+
+    private void deleteRecursively(File file) throws IOException {
+        if (!file.exists()) {
+            return;
+        }
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children == null) {
+                throw new IOException("Could not list " + file);
+            }
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        if (!file.delete()) {
+            throw new IOException("Could not remove " + file);
         }
     }
 
