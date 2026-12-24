@@ -185,7 +185,8 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (nvimStarted && inputView != null) {
             long now = SystemClock.uptimeMillis();
-            if (now - lastBackPressUptime < BACK_EXIT_INTERVAL_MS) {
+            if (lastBackPressUptime != 0L
+                    && now - lastBackPressUptime < BACK_EXIT_INTERVAL_MS) {
                 lastBackPressUptime = 0L;
                 super.onBackPressed();
                 return;
