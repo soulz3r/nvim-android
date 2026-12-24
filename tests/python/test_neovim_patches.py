@@ -45,6 +45,37 @@ endif()
             self.source / "src/nvim/CMakeLists.txt",
             "add_library(nlua0 MODULE)\n",
         )
+        write(
+            self.source / "runtime/ftplugin/lua.lua",
+            """vim.treesitter.start()
+vim.bo.includeexpr = [[v:lua.require'vim._ftplugin.lua'.includeexpr(v:fname)]]
+vim.bo.omnifunc = vim.lua_omnifunc
+vim.wo[0][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
+vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
+  .. '\n call v:lua.vim.treesitter.stop()'
+""",
+        )
+        write(
+            self.source / "runtime/ftplugin/query.lua",
+            """vim.treesitter.start()
+vim.bo.omnifunc = vim.treesitter.query.omnifunc
+if not vim.b.disable_query_linter and #query_lint_on > 0 then
+vim.b.undo_ftplugin = vim.b.undo_ftplugin .. ' | call v:lua.vim.treesitter.stop()'
+""",
+        )
+        write(
+            self.source / "runtime/ftplugin/markdown.lua",
+            """vim.treesitter.start()
+vim.keymap.set('n', 'gO', function()
+end, { buf = 0 })
+vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
+  .. '\n call v:lua.vim.treesitter.stop()'
+""",
+        )
+        write(
+            self.source / "runtime/ftplugin/help.lua",
+            "vim.treesitter.start()\n",
+        )
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -76,8 +107,26 @@ endif()
         self.assertEqual(sum(line.strip() == "add_library(nlua0 MODULE)" for line in nvim.splitlines()), 1)
         self.assertIn("else()", nvim)
 
+        lua_ftplugin = (self.source / "runtime/ftplugin/lua.lua").read_text()
+        query_ftplugin = (self.source / "runtime/ftplugin/query.lua").read_text()
+        markdown_ftplugin = (self.source / "runtime/ftplugin/markdown.lua").read_text()
+        help_ftplugin = (self.source / "runtime/ftplugin/help.lua").read_text()
+        self.assertIn("pcall(vim.treesitter.start)", lua_ftplugin)
+        self.assertIn("if treesitter_ok then", lua_ftplugin)
+        self.assertIn("treesitter_ok and not vim.b.disable_query_linter", query_ftplugin)
+        self.assertIn("if treesitter_ok then", query_ftplugin)
+        self.assertIn("if treesitter_ok then", markdown_ftplugin)
+        self.assertIn("if not treesitter_ok then", help_ftplugin)
+
     def test_series_fails_closed_on_unexpected_upstream_source(self) -> None:
         write(self.source / "cmake/Deps.cmake", "# unexpected upstream change\n")
+        result = self.apply_patches()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Patch context mismatch", result.stderr)
+
+    def test_series_fails_closed_on_unexpected_runtime_ftplugin(self) -> None:
+        write(self.source / "runtime/ftplugin/lua.lua", "-- unexpected upstream change
+")
         result = self.apply_patches()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Patch context mismatch", result.stderr)
