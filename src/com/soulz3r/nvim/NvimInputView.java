@@ -784,6 +784,53 @@ public final class NvimInputView extends View {
         }
     }
 
+    private void saveCommandLineState() {
+        if (!commandLineVisible) {
+            return;
+        }
+        CommandLineState state = new CommandLineState();
+        state.text = commandLineText;
+        state.prefix = commandLinePrefix;
+        state.prompt = commandLinePrompt;
+        state.special = commandLineSpecial;
+        state.position = commandLinePosition;
+        state.indent = commandLineIndent;
+        state.level = commandLineLevel;
+        state.specialShift = commandLineSpecialShift;
+        commandLineStates.put(commandLineLevel, state);
+    }
+
+    private void restoreCommandLineState() {
+        CommandLineState state = null;
+        for (CommandLineState candidate : commandLineStates.values()) {
+            if (state == null || candidate.level > state.level) {
+                state = candidate;
+            }
+        }
+        if (state == null) {
+            commandLineVisible = false;
+            commandLineText = "";
+            commandLinePrefix = "";
+            commandLinePrompt = "";
+            commandLineSpecial = "";
+            commandLineSpecialShift = false;
+            commandLinePosition = 0;
+            commandLineIndent = 0;
+            commandLineLevel = 0;
+            return;
+        }
+
+        commandLineText = state.text;
+        commandLinePrefix = state.prefix;
+        commandLinePrompt = state.prompt;
+        commandLineSpecial = state.special;
+        commandLinePosition = state.position;
+        commandLineIndent = state.indent;
+        commandLineLevel = state.level;
+        commandLineSpecialShift = state.specialShift;
+        commandLineVisible = true;
+    }
+
     private String chunksToText(Object value) {
         if (!(value instanceof List)) {
             return "";
