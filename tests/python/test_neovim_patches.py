@@ -125,8 +125,7 @@ vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
         self.assertIn("Patch context mismatch", result.stderr)
 
     def test_series_fails_closed_on_unexpected_runtime_ftplugin(self) -> None:
-        write(self.source / "runtime/ftplugin/lua.lua", "-- unexpected upstream change
-")
+        write(self.source / "runtime/ftplugin/lua.lua", "-- unexpected upstream change\\n")
         result = self.apply_patches()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Patch context mismatch", result.stderr)
