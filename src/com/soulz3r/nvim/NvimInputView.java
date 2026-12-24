@@ -1018,26 +1018,18 @@ public final class NvimInputView extends View {
     }
 
     private void drawPopupMenu(Canvas canvas) {
-        if (!popupVisible || popupItems.isEmpty()) {
+        if (!popupVisible || popupItems.isEmpty()
+                || getWidth() <= 0 || getHeight() <= 0) {
             return;
         }
 
-        int originRow = popupGrid == -1
-                ? Math.max(0, (int) (getHeight() / cellHeight) - 1) : 0;
-        int originColumn = 0;
-        if (popupGrid > 1) {
-            GridPosition position = gridPositions.get(popupGrid);
-            if (position == null || !position.visible) {
-                return;
-            }
-            originRow = position.row;
-            originColumn = position.column;
-        }
-
         int visibleCount = Math.min(8, popupItems.size());
+        popupSelected = popupSelected < -1 || popupSelected >= popupItems.size()
+                ? -1 : popupSelected;
         popupFirstVisible = Math.max(0, Math.min(
-                popupSelected - visibleCount / 2,
+                popupSelected < 0 ? 0 : popupSelected - visibleCount / 2,
                 popupItems.size() - visibleCount));
+
         float padding = Math.max(4f, cellWidth * 0.35f);
         float maxTextWidth = 0f;
         for (int visible = 0; visible < visibleCount; visible++) {
@@ -1054,14 +1046,45 @@ public final class NvimInputView extends View {
         popupWidth = Math.min(getWidth(),
                 Math.max(cellWidth * 12f, maxTextWidth + padding * 2f));
         popupHeight = visibleCount * cellHeight;
-        popupLeft = Math.max(0f, Math.min(getWidth() - popupWidth,
-                (originColumn + popupColumn) * cellWidth));
-        float anchorTop = (originRow + popupRow) * cellHeight + cellHeight;
-        popupTop = anchorTop + popupHeight <= getHeight()
-                ? anchorTop : Math.max(0f, anchorTop - popupHeight);
+
+        float anchorLeft;
+        float anchorTop;
+        if (popupGrid == -1) {
+            // With ext_cmdline enabled, popupmenu coordinates use a byte
+            // offset into the external command line, not screen-cell coords.
+            StringBuilder prefix = new StringBuilder(commandLinePrefix);
+            prefix.append(commandLinePrompt);
+            for (int index = 0; index < commandLineIndent; index++) {
+                prefix.append(' ');
+            }
+            int charOffset = utf8ByteOffsetToCharOffset(commandLineText, popupColumn);
+            anchorLeft = textPaint.measureText(prefix.toString())
+                    + textPaint.measureText(commandLineText, 0, charOffset);
+            float commandLineTop = Math.max(0f, getHeight() - cellHeight);
+            popupTop = Math.max(0f, commandLineTop - popupHeight);
+            anchorTop = commandLineTop;
+        } else {
+            int originRow = 0;
+            int originColumn = 0;
+            if (popupGrid > 1) {
+                GridPosition position = gridPositions.get(popupGrid);
+                if (position == null || !position.visible) {
+                    return;
+                }
+                originRow = position.row;
+                originColumn = position.column;
+            }
+            anchorLeft = (originColumn + popupColumn) * cellWidth;
+            anchorTop = (originRow + popupRow + 1) * cellHeight;
+            popupTop = anchorTop + popupHeight <= getHeight()
+                    ? anchorTop : Math.max(0f, anchorTop - popupHeight);
+        }
+
+        popupLeft = Math.max(0f, Math.min(getWidth() - popupWidth, anchorLeft));
         popupTop = Math.max(0f, Math.min(getHeight() - popupHeight, popupTop));
 
         fillPaint.setColor(0xff202833);
+        fillPaint.setAlpha(255);
         canvas.drawRect(popupLeft, popupTop, popupLeft + popupWidth,
                 popupTop + popupHeight, fillPaint);
         int popupSave = canvas.save();
