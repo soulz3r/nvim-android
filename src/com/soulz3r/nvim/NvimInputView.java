@@ -477,10 +477,17 @@ public final class NvimInputView extends View {
                 break;
             case "grid_cursor_goto":
                 if (args.size() >= 3) {
-                    cursorGrid = asInt(args.get(0), 1);
-                    cursorRow = asInt(args.get(1), 0);
-                    cursorColumn = asInt(args.get(2), 0);
-                    resetCursorBlink();
+                    int nextGrid = asInt(args.get(0), 1);
+                    int nextRow = asInt(args.get(1), 0);
+                    int nextColumn = asInt(args.get(2), 0);
+                    boolean moved = nextGrid != cursorGrid
+                            || nextRow != cursorRow || nextColumn != cursorColumn;
+                    cursorGrid = nextGrid;
+                    cursorRow = nextRow;
+                    cursorColumn = nextColumn;
+                    if (moved) {
+                        resetCursorBlink();
+                    }
                 }
                 break;
             case "default_colors_set":
