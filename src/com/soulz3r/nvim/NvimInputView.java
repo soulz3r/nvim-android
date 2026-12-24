@@ -1583,8 +1583,6 @@ public final class NvimInputView extends View {
     private void showTouchContextMenu(float x, float y) {
         PopupMenu menu = new PopupMenu(getContext(), this);
         menu.setGravity(Gravity.TOP | Gravity.START);
-        menu.setHorizontalOffset(Math.max(0, (int) x));
-        menu.setVerticalOffset(Math.max(0, (int) y));
 
         menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Copy");
         menu.getMenu().add(Menu.NONE, 2, Menu.NONE, "Cut");
