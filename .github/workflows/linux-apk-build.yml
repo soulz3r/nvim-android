@@ -1,0 +1,84 @@
+name: Full Android APK build (Linux)
+
+on:
+  push:
+    branches:
+      - main
+      - v0.0.2
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-apk:
+    name: Build and sign full APK on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake ninja-build gettext pkg-config \
+            curl git unzip zip python3
+
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018"
+
+      - name: Create ephemeral CI signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_HOME/keystores"
+          keytool -genkeypair -noprompt \
+            -keystore "$ANDROID_HOME/keystores/nvim-debug.jks" \
+            -storepass android -keypass android \
+            -alias nvim -dname "CN=Neovim Android CI" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Validate shell and patch scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n build.sh scripts/fetch-neovim.sh scripts/fetch-termux-packages.sh
+          python3 -m py_compile patches/neovim/0.13.0/apply.py
+          python3 -m unittest discover -s tests/python -p 'test_*.py' -v
+
+      - name: Build complete APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build.sh --no-serve
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvim-android-0.0.2-linux
+          path: build/nvim-android-0.0.2.apk
+          if-no-files-found: error
+          retention-days: 14
