@@ -10,13 +10,14 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Reads the MessagePack-RPC output stream on a native reader thread and forwards data to the Java UI.
 - Decodes incremental MessagePack-RPC messages and renders Neovim grid updates with Android Canvas.
 - Handles the core line-grid events: grid resize, clear, line updates, scroll, cursor movement, default colors and highlight attributes.
-- Sends soft-keyboard text, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
+- Sends soft-keyboard text, live IME composition updates, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
+- Provides a compact shortcut row for Escape, Tab, Ctrl/Alt modifiers, navigation and delete keys while retaining the Android system keyboard.
 - Sends tap, long-press drag, and swipe-wheel input through Neovim's `nvim_input_mouse()` API and enables Neovim mouse support by default.
 - Processes every argument tuple in batched redraw events and redraws completed frames at Neovim's `flush` boundary.
 - Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
 - Forwards Android window focus changes through Neovim's `nvim_ui_set_focus()` API.
 - Installs the bundled runtime into a staging directory, records its version, and avoids unpacking it again on every launch.
-- Requests the Android system keyboard on startup, focus regain and resume; maps the first Android Back press to Escape and a deliberate second press to app exit.
+- Requests the Android system keyboard on startup, focus regain and resume; forwards Android window-focus changes to Neovim; maps the first Android Back press to Escape and a deliberate second press to app exit.
 - Builds, aligns, signs and verifies the APK, then starts a local HTTP download server.
 
 ## Current UI scope
