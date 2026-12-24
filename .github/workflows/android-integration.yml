@@ -66,15 +66,22 @@ jobs:
         run: |
           set -euo pipefail
           JSON_JAR="$RUNNER_TEMP/json-20240303.jar"
-          JSON_URL="https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar"
+          ARTIFACT_PATH="org/json/json/20240303/json-20240303.jar"
+          GCS_URL="https://maven-central.storage-download.googleapis.com/maven2/$ARTIFACT_PATH"
+          CENTRAL_URL="https://repo.maven.apache.org/maven2/$ARTIFACT_PATH"
+          REPO1_URL="https://repo1.maven.org/maven2/$ARTIFACT_PATH"
           if ! curl --fail --silent --show-error --location \
-              --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 90 \
-              "$JSON_URL" --output "$JSON_JAR"; then
-            curl --fail --silent --show-error --location \
               --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
-              "https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar" \
-              --output "$JSON_JAR"
+              "$GCS_URL" --output "$JSON_JAR"; then
+            if ! curl --fail --silent --show-error --location \
+                --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+                "$CENTRAL_URL" --output "$JSON_JAR"; then
+              curl --fail --silent --show-error --location \
+                --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+                "$REPO1_URL" --output "$JSON_JAR"
+            fi
           fi
+          test -s "$JSON_JAR"
           test -s "$JSON_JAR"
           mkdir -p build/runtime-tests
           javac --release 8 -Xlint:-options -encoding UTF-8 \
