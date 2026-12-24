@@ -70,7 +70,7 @@ chmod +x build.sh
 
 The first build downloads the NDK and Neovim source and compiles Neovim's dependencies. It requires network access and can take a while. Existing build caches are retained between retries unless the Android dependency configuration changes.
 
-When successful, the script serves the build directory on port 8000. Open `http://<host-IP>:8000/` on the phone and install `nvim-android-0.0.2.apk`. Use `./build.sh --no-serve` in CI or when you only want the signed APK without starting the download server. Press Ctrl+C in the server terminal to stop the server.
+When successful, the script serves the build directory on port 8000. Open `http://<host-IP>:8000/` on the phone and install `nvim-android-0.0.3.apk`. Use `./build.sh --no-serve` in CI or when you only want the signed APK without starting the download server. Press Ctrl+C in the server terminal to stop the server.
 
 ## Shared storage access
 
@@ -84,7 +84,7 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 
 - `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, document-intent import/save-back, clipboard synchronization, RPC output callback and keyboard visibility.
 - `src/com/soulz3r/nvim/RuntimeManager.java`: single-environment initialization, validated metadata, locked HOME migration, and the complete child-process environment contract.
-- `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer, Android IME/key mapping, touch-to-mouse conversion, and selection/clipboard interactions. This class is intentionally identified as a modularization target after v0.0.2 is device-validated.
+- `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer, Android IME/key mapping, touch-to-mouse conversion, and selection/clipboard interactions. This class is intentionally identified as a modularization target after v0.0.3 is device-validated.
 - `native/jni/bridge.c`: starts/stops Neovim, applies RuntimeManager's environment overrides, streams RPC output to Java, and sends UI attach, focus, resize, mouse and input requests.
 - `native/jni/runtime_env.c`: validates environment overrides, removes inherited duplicates, and builds the exact environment passed to `posix_spawn`.
 - `native/CMakeLists.txt`: Android NDK build for the JNI library.
