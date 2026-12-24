@@ -36,7 +36,7 @@ fi
 
 # Restore tracked upstream files even when HEAD already matches the pin.
 # Project-specific changes belong in our patch overlay, never this checkout.
-git -C "$TERMUX_DIR" checkout --detach "$TERMUX_COMMIT"
+git -C "$TERMUX_DIR" checkout --detach --force "$TERMUX_COMMIT"
 git -C "$TERMUX_DIR" reset --hard "$TERMUX_COMMIT"
 
 actual="$(git -C "$TERMUX_DIR" rev-parse HEAD)"
