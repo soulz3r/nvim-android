@@ -54,6 +54,18 @@ jobs:
             -classpath "$ANDROID_HOME/platforms/android-36/android.jar" \
             -d build/classes "${sources[@]}"
 
+      - name: Test touch gesture state machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/touch-tests
+          javac --release 8 -Xlint:-options -encoding UTF-8 \
+            -d build/touch-tests \
+            src/com/soulz3r/nvim/TouchGestureController.java \
+            tests/java/com/soulz3r/nvim/TouchGestureControllerTest.java
+          java -ea -classpath build/touch-tests \
+            com.soulz3r.nvim.TouchGestureControllerTest
+
       - name: Test versioned upstream source overlays
         shell: bash
         run: |
