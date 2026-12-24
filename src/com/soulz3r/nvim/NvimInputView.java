@@ -199,15 +199,25 @@ public final class NvimInputView extends View {
         int consumed = 0;
         while (consumed < pendingSize) {
             MessagePackCursor cursor = new MessagePackCursor(pending, consumed, pendingSize);
+            Object message;
             try {
-                Object message = cursor.readValue(0);
-                consumed = cursor.position;
-                handleRpcMessage(message);
+                message = cursor.readValue(0);
             } catch (NeedMoreData incomplete) {
                 break;
             } catch (RuntimeException malformed) {
-                // Drop the corrupt frame boundary instead of repeatedly parsing it.
-                consumed = Math.min(pendingSize, cursor.position + 1);
+                // MessagePack has no framing marker to resynchronize against.
+                // Advance past at least the invalid marker and discard bad bytes.
+                consumed = Math.min(pendingSize, Math.max(consumed + 1, cursor.position));
+                continue;
+            }
+
+            // The complete frame boundary is known now. A bad redraw payload
+            // must not consume a byte from the next valid RPC message.
+            consumed = cursor.position;
+            try {
+                handleRpcMessage(message);
+            } catch (RuntimeException malformedPayload) {
+                // Discard this decoded notification and continue at the next frame.
             }
         }
 
@@ -430,11 +440,12 @@ public final class NvimInputView extends View {
         }
         for (int row = top; row < bottom; row++) {
             for (int column = left; column < right; column++) {
-                int sourceRow = row + rows;
-                int sourceColumn = column + columns;
+                long sourceRow = (long) row + rows;
+                long sourceColumn = (long) column + columns;
                 if (sourceRow >= top && sourceRow < bottom
                         && sourceColumn >= left && sourceColumn < right) {
-                    cells[row][column] = before[sourceRow - top][sourceColumn - left];
+                    cells[row][column] = before[(int) sourceRow - top]
+                            [(int) sourceColumn - left];
                 } else {
                     cells[row][column] = BLANK_CELL;
                 }
