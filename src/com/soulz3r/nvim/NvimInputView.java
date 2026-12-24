@@ -361,8 +361,9 @@ public final class NvimInputView extends View {
         float lineHeight = Math.max(1f,
                 metrics.descent - metrics.ascent + metrics.leading);
         float candidateCellWidth = measureCellWidth();
+        float candidateCellHeight = Math.max(1f, (float) Math.ceil(lineHeight));
         return availableWidth / candidateCellWidth >= STARTUP_TARGET_COLUMNS
-                && availableHeight / lineHeight >= STARTUP_TARGET_ROWS;
+                && availableHeight / candidateCellHeight >= STARTUP_TARGET_ROWS;
     }
 
     /*
