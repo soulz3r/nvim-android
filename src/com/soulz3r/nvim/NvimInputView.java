@@ -714,9 +714,20 @@ public final class NvimInputView extends View {
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN;
         return new BaseInputConnection(this, true) {
+            private String composingText = "";
+
+            private void clearComposingText() {
+                if (!composingText.isEmpty()) {
+                    int codePoints = composingText.codePointCount(0, composingText.length());
+                    sendKeys("<BS>", codePoints);
+                    composingText = "";
+                }
+            }
+
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
                 boolean result = super.commitText(text, newCursorPosition);
+                clearComposingText();
                 if (text != null && text.length() > 0) {
                     sendText(text.toString());
                 }
@@ -725,12 +736,25 @@ public final class NvimInputView extends View {
 
             @Override
             public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                return super.setComposingText(text, newCursorPosition);
+                boolean result = super.setComposingText(text, newCursorPosition);
+                clearComposingText();
+                if (text != null && text.length() > 0) {
+                    composingText = text.toString();
+                    sendText(composingText);
+                }
+                return result;
+            }
+
+            @Override
+            public boolean finishComposingText() {
+                composingText = "";
+                return super.finishComposingText();
             }
 
             @Override
             public boolean deleteSurroundingText(int beforeLength, int afterLength) {
                 boolean result = super.deleteSurroundingText(beforeLength, afterLength);
+                clearComposingText();
                 if (beforeLength > 0) {
                     sendKeys("<BS>", beforeLength);
                 }
