@@ -73,7 +73,7 @@ endif()
         self.assertIn("LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include", luv)
         self.assertIn("LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a", luv)
         self.assertIn("add_library(nlua0 MODULE EXCLUDE_FROM_ALL)", nvim)
-        self.assertEqual(nvim.splitlines().count("add_library(nlua0 MODULE)"), 1)
+        self.assertEqual(sum(line.strip() == "add_library(nlua0 MODULE)" for line in nvim.splitlines()), 1)
         self.assertIn("else()", nvim)
 
     def test_series_fails_closed_on_unexpected_upstream_source(self) -> None:
