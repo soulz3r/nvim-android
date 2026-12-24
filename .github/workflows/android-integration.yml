@@ -1,0 +1,129 @@
+name: Android integration checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile Java, JNI, and Android resources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018"
+
+      - name: Compile Java sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/classes
+          mapfile -d '' sources < <(find src -type f -name '*.java' -print0)
+          test "${#sources[@]}" -gt 0
+          javac --release 8 -Xlint:-options -encoding UTF-8 \
+            -classpath "$ANDROID_HOME/platforms/android-36/android.jar" \
+            -d build/classes "${sources[@]}"
+
+      - name: Test versioned upstream source overlays
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n build.sh scripts/fetch-neovim.sh scripts/fetch-termux-packages.sh
+          python3 -m py_compile patches/neovim/0.13.0/apply.py
+          python3 -m py_compile patches/termux-packages/748c1b7b6880b576b095830d0bdfb9790f107141/apply.py
+          python3 -m unittest discover -s tests/python -p 'test_*.py' -v
+
+      - name: Test RuntimeManager filesystem and environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          JSON_JAR="$RUNNER_TEMP/json-20240303.jar"
+          ARTIFACT_PATH="org/json/json/20240303/json-20240303.jar"
+          GCS_URL="https://maven-central.storage-download.googleapis.com/maven2/$ARTIFACT_PATH"
+          CENTRAL_URL="https://repo.maven.apache.org/maven2/$ARTIFACT_PATH"
+          REPO1_URL="https://repo1.maven.org/maven2/$ARTIFACT_PATH"
+          if ! curl --fail --silent --show-error --location \
+              --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+              "$GCS_URL" --output "$JSON_JAR"; then
+            if ! curl --fail --silent --show-error --location \
+                --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+                "$CENTRAL_URL" --output "$JSON_JAR"; then
+              curl --fail --silent --show-error --location \
+                --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 60 \
+                "$REPO1_URL" --output "$JSON_JAR"
+            fi
+          fi
+          test -s "$JSON_JAR"
+          test -s "$JSON_JAR"
+          mkdir -p build/runtime-tests
+          javac --release 8 -Xlint:-options -encoding UTF-8 \
+            -classpath "$JSON_JAR:$ANDROID_HOME/platforms/android-36/android.jar" \
+            -d build/runtime-tests \
+            src/com/soulz3r/nvim/RuntimeManager.java \
+            tests/java/com/soulz3r/nvim/RuntimeManagerTest.java
+          java -ea -classpath "build/runtime-tests:$JSON_JAR:$ANDROID_HOME/platforms/android-36/android.jar" \
+            com.soulz3r.nvim.RuntimeManagerTest
+
+      - name: Test native process environment merging
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/tests
+          cc -std=c11 -Wall -Wextra -Wpedantic -Werror \
+            -Inative/jni tests/native/runtime_env_test.c native/jni/runtime_env.c \
+            -o build/tests/runtime_env_test
+          build/tests/runtime_env_test
+
+      - name: Compile Android JNI bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S native -B build/native -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native
+
+      - name: Compile and link Android resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          "$AAPT2" compile --dir res -o build/resources.zip
+          "$AAPT2" link -o build/resources-check.apk \
+            --manifest AndroidManifest.xml \
+            -I "$ANDROID_JAR" \
+            -R build/resources.zip \
+            --auto-add-overlay \
+            --version-code 2 \
+            --version-name 0.0.2

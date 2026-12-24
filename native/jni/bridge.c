@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <jni.h>
+#include "runtime_env.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -40,101 +41,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   (void)reserved;
   java_vm = vm;
   return JNI_VERSION_1_6;
-}
-
-static int environment_key_matches(const char *entry, const char *key) {
-  size_t length = strlen(key);
-  return strncmp(entry, key, length) == 0 && entry[length] == '=';
-}
-
-static char *make_environment_entry(const char *key, const char *value) {
-  size_t key_length = strlen(key);
-  size_t value_length = strlen(value);
-  if (key_length > SIZE_MAX - value_length - 2U) {
-    return NULL;
-  }
-
-  char *entry = malloc(key_length + value_length + 2U);
-  if (entry == NULL) {
-    return NULL;
-  }
-  memcpy(entry, key, key_length);
-  entry[key_length] = '=';
-  memcpy(entry + key_length + 1U, value, value_length + 1U);
-  return entry;
-}
-
-static void free_environment(char **environment) {
-  if (environment == NULL) {
-    return;
-  }
-  for (size_t index = 0; environment[index] != NULL; ++index) {
-    free(environment[index]);
-  }
-  free(environment);
-}
-
-static char **build_child_environment(const char *runtime, const char *home,
-                                      const char *xdg_config,
-                                      const char *xdg_data,
-                                      const char *xdg_state,
-                                      const char *xdg_cache,
-                                      const char *clipboard_directory) {
-  static const char *const overridden_keys[] = {
-    "VIMRUNTIME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-    "XDG_STATE_HOME", "XDG_CACHE_HOME", "NVIM_ANDROID_CLIPBOARD_DIR"
-  };
-  const size_t override_count =
-      sizeof(overridden_keys) / sizeof(overridden_keys[0]);
-
-  size_t source_count = 0;
-  while (environ[source_count] != NULL) {
-    ++source_count;
-  }
-
-  char **environment = calloc(source_count + override_count + 1U,
-                              sizeof(*environment));
-  if (environment == NULL) {
-    return NULL;
-  }
-
-  size_t destination = 0;
-  for (size_t index = 0; index < source_count; ++index) {
-    int overridden = 0;
-    for (size_t key = 0; key < override_count; ++key) {
-      if (environment_key_matches(environ[index], overridden_keys[key])) {
-        overridden = 1;
-        break;
-      }
-    }
-    if (overridden) {
-      continue;
-    }
-
-    environment[destination] = strdup(environ[index]);
-    if (environment[destination] == NULL) {
-      free_environment(environment);
-      return NULL;
-    }
-    ++destination;
-  }
-
-  const char *values[] = {
-    runtime, home, xdg_config, xdg_data, xdg_state, xdg_cache,
-    clipboard_directory
-  };
-  for (size_t index = 0; index < override_count; ++index) {
-    environment[destination] =
-        make_environment_entry(overridden_keys[index], values[index]);
-    if (environment[destination] == NULL) {
-      free_environment(environment);
-      return NULL;
-    }
-    ++destination;
-  }
-
-  environment[destination] = NULL;
-  return environment;
 }
 
 static void close_fd(int *fd) {
@@ -410,31 +316,49 @@ static void stop_nvim(void) {
   }
 }
 
+static char **copy_environment_entries(JNIEnv *env, jobjectArray source,
+                                           size_t *entry_count) {
+  if (source == NULL || entry_count == NULL) return NULL;
+  jsize length = (*env)->GetArrayLength(env, source);
+  if (length < 0 || (size_t)length > SIZE_MAX / sizeof(char *) - 1U) return NULL;
+  char **entries = calloc((size_t)length + 1U, sizeof(*entries));
+  if (entries == NULL) return NULL;
+  for (jsize index = 0; index < length; ++index) {
+    jstring item = (jstring)(*env)->GetObjectArrayElement(env, source, index);
+    if (item == NULL) {
+      runtime_env_free(entries);
+      return NULL;
+    }
+    const char *value = (*env)->GetStringUTFChars(env, item, NULL);
+    if (value == NULL) {
+      (*env)->DeleteLocalRef(env, item);
+      runtime_env_free(entries);
+      return NULL;
+    }
+    entries[index] = strdup(value);
+    (*env)->ReleaseStringUTFChars(env, item, value);
+    (*env)->DeleteLocalRef(env, item);
+    if (entries[index] == NULL) {
+      runtime_env_free(entries);
+      return NULL;
+    }
+  }
+  *entry_count = (size_t)length;
+  return entries;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_soulz3r_nvim_MainActivity_nativeStart(
-    JNIEnv *env, jobject activity, jstring executable, jstring runtime,
-    jstring home_directory, jstring clipboard_directory) {
+    JNIEnv *env, jobject activity, jstring executable,
+    jobjectArray environment_entries) {
   stop_nvim();
-
   const char *exe = (*env)->GetStringUTFChars(env, executable, NULL);
-  const char *rtp = (*env)->GetStringUTFChars(env, runtime, NULL);
-  const char *home = (*env)->GetStringUTFChars(env, home_directory, NULL);
-  const char *clipboard = (*env)->GetStringUTFChars(
-      env, clipboard_directory, NULL);
-  if (exe == NULL || rtp == NULL || home == NULL || clipboard == NULL) {
-    if (exe != NULL) {
-      (*env)->ReleaseStringUTFChars(env, executable, exe);
-    }
-    if (rtp != NULL) {
-      (*env)->ReleaseStringUTFChars(env, runtime, rtp);
-    }
-    if (home != NULL) {
-      (*env)->ReleaseStringUTFChars(env, home_directory, home);
-    }
-    if (clipboard != NULL) {
-      (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
-    }
-    return (*env)->NewStringUTF(env, "Could not read Neovim paths");
+  size_t override_count = 0;
+  char **overrides = copy_environment_entries(env, environment_entries, &override_count);
+  if (exe == NULL || overrides == NULL) {
+    if (exe != NULL) (*env)->ReleaseStringUTFChars(env, executable, exe);
+    runtime_env_free(overrides);
+    return (*env)->NewStringUTF(env, "Could not read Neovim process environment");
   }
 
   jclass activity_class = (*env)->GetObjectClass(env, activity);
@@ -442,19 +366,15 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   on_nvim_exit = (*env)->GetMethodID(env, activity_class, "onNvimExit", "()V");
   (*env)->DeleteLocalRef(env, activity_class);
   if (on_nvim_data == NULL || on_nvim_exit == NULL) {
+    runtime_env_free(overrides);
     (*env)->ReleaseStringUTFChars(env, executable, exe);
-    (*env)->ReleaseStringUTFChars(env, runtime, rtp);
-    (*env)->ReleaseStringUTFChars(env, home_directory, home);
-    (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
     return (*env)->NewStringUTF(env, "Missing Android Neovim data callback");
   }
   java_activity = (*env)->NewGlobalRef(env, activity);
   if (java_activity == NULL) {
     on_nvim_data = NULL;
+    runtime_env_free(overrides);
     (*env)->ReleaseStringUTFChars(env, executable, exe);
-    (*env)->ReleaseStringUTFChars(env, runtime, rtp);
-    (*env)->ReleaseStringUTFChars(env, home_directory, home);
-    (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
     return (*env)->NewStringUTF(env, "Could not retain Android activity");
   }
 
@@ -466,92 +386,47 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   int actions_ready = 0;
   int error = 0;
   char **child_environment = NULL;
-  char *cd_command = NULL;
 
   if (pipe2(to_child, O_CLOEXEC) != 0 || pipe2(from_child, O_CLOEXEC) != 0) {
     error = errno;
     goto fail;
   }
-
   error = posix_spawn_file_actions_init(&actions);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   actions_ready = 1;
 
   error = posix_spawn_file_actions_adddup2(&actions, to_child[0], STDIN_FILENO);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   error = posix_spawn_file_actions_adddup2(&actions, from_child[1], STDOUT_FILENO);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   error = posix_spawn_file_actions_addclose(&actions, to_child[0]);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   error = posix_spawn_file_actions_addclose(&actions, to_child[1]);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   error = posix_spawn_file_actions_addclose(&actions, from_child[0]);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
   error = posix_spawn_file_actions_addclose(&actions, from_child[1]);
-  if (error != 0) {
-    goto fail;
-  }
+  if (error != 0) goto fail;
 
-  char xdg_config[4096];
-  char xdg_data[4096];
-  char xdg_state[4096];
-  char xdg_cache[4096];
-  if (snprintf(xdg_config, sizeof(xdg_config), "%s/.config", home)
-          >= (int)sizeof(xdg_config)
-      || snprintf(xdg_data, sizeof(xdg_data), "%s/.local/share", home)
-          >= (int)sizeof(xdg_data)
-      || snprintf(xdg_state, sizeof(xdg_state), "%s/.local/state", home)
-          >= (int)sizeof(xdg_state)
-      || snprintf(xdg_cache, sizeof(xdg_cache), "%s/.cache", home)
-          >= (int)sizeof(xdg_cache)) {
-    error = ENAMETOOLONG;
-    goto fail;
-  }
-
-  child_environment = build_child_environment(
-      rtp, home, xdg_config, xdg_data, xdg_state, xdg_cache, clipboard);
+  child_environment = runtime_env_build(
+      (const char *const *)overrides, override_count);
+  runtime_env_free(overrides);
+  overrides = NULL;
   if (child_environment == NULL) {
-    error = ENOMEM;
+    error = errno != 0 ? errno : EINVAL;
     goto fail;
   }
-
-  size_t home_length = strlen(home);
-  if (home_length > SIZE_MAX - sizeof("cd ")) {
-    error = ENAMETOOLONG;
-    goto fail;
-  }
-  cd_command = malloc(home_length + sizeof("cd "));
-  if (cd_command == NULL) {
-    error = ENOMEM;
-    goto fail;
-  }
-  (void)snprintf(cd_command, home_length + sizeof("cd "), "cd %s", home);
 
   char *const argv[] = {
     (char *)exe, (char *)"--embed",
-    (char *)"--cmd", (char *)"set mouse=a",
-    (char *)"--cmd", cd_command,
+    (char *)"--cmd", (char *)"lua vim.fn.chdir(vim.env.HOME)",
     (char *)"--cmd",
     (char *)"lua local p=vim.env.NVIM_ANDROID_CLIPBOARD_DIR .. '/provider.lua'; if vim.fn.filereadable(p)==1 then dofile(p) end",
     NULL
   };
   error = posix_spawn(&nvim_pid, exe, &actions, NULL, argv, child_environment);
-  free_environment(child_environment);
+  runtime_env_free(child_environment);
   child_environment = NULL;
-  free(cd_command);
-  cd_command = NULL;
   if (error != 0) {
     nvim_pid = -1;
     goto fail;
@@ -574,27 +449,19 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     goto fail;
   }
   reader_started = 1;
-
   (*env)->ReleaseStringUTFChars(env, executable, exe);
-  (*env)->ReleaseStringUTFChars(env, runtime, rtp);
-  (*env)->ReleaseStringUTFChars(env, home_directory, home);
-  (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
   return (*env)->NewStringUTF(env, "Neovim process started");
+
 fail:
-  free_environment(child_environment);
-  free(cd_command);
-  if (actions_ready) {
-    (void)posix_spawn_file_actions_destroy(&actions);
-  }
+  runtime_env_free(child_environment);
+  runtime_env_free(overrides);
+  if (actions_ready) (void)posix_spawn_file_actions_destroy(&actions);
   close_fd(&to_child[0]);
   close_fd(&to_child[1]);
   close_fd(&from_child[0]);
   close_fd(&from_child[1]);
   stop_nvim();
   (*env)->ReleaseStringUTFChars(env, executable, exe);
-  (*env)->ReleaseStringUTFChars(env, runtime, rtp);
-  (*env)->ReleaseStringUTFChars(env, home_directory, home);
-  (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
   char message[160];
   (void)snprintf(message, sizeof(message),
                  "Neovim startup failed (%d): %s", error, strerror(error));

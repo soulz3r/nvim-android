@@ -6,8 +6,10 @@ Reuse the Termux package ecosystem to provide Neovim with a native Android Unix 
 
 - a private filesystem prefix with `bin`, `etc`, `include`, `lib`, `share`, and `var`;
 - a bootstrap containing the minimum runtime needed to start the environment;
-- `apt`/`dpkg` and the familiar `pkg` command interface;
+- a package manager and repository format proven to work with this app's Android target SDK and custom prefix;
 - installable compilers, build tools, Git, Python, Node.js, language servers, and their dependencies.
+
+APT/dpkg remains a candidate, not a settled decision. The pinned upstream bootstrap script has separate legacy and Android-10+ modes, and the API-36 executable policy must be validated before selecting the package database and command interface. Do not promise `pkg`, APT, or APK package commands until that compatibility test passes.
 
 The Neovim Android app remains the host application. We do **not** need the Termux terminal UI, session UI, add-on applications, or the rest of `termux-app`.
 
@@ -34,21 +36,25 @@ Official Termux packages are compiled for Termux's own Android application ident
 
 Our app has a different Android package name and a different private data directory. The official Termux package repository cannot simply be pointed at our prefix: package binaries and scripts contain paths and assumptions for the Termux prefix. The Termux maintainers explicitly document that packages built for a different app package name or rootfs must be rebuilt for that environment. See the [execution environment](https://github.com/termux/termux-packages/wiki/Termux-execution-environment), [filesystem layout](https://github.com/termux/termux-packages/wiki/Termux-file-system-layout), and [maintainer bootstrap instructions](https://github.com/termux/termux-packages/wiki/For-maintainers).
 
-The target layout should be derived from our own app-private directory, for example:
+The current app-private layout reserves one isolated directory per environment:
 
 ```text
 <app-files>/
-├── home/                   # Persistent user HOME
-├── usr/                    # Termux-style PREFIX
-│   ├── bin/
-│   ├── etc/
-│   ├── include/
-│   ├── lib/
-│   ├── libexec/
-│   ├── share/
-│   ├── tmp/
-│   └── var/
-└── runtime/                # Bootstrap metadata and installer state
+└── systems/
+    ├── active-system
+    └── <system-id>/
+        ├── home/           # $HOME
+        ├── usr/            # $PREFIX
+        │   ├── bin/
+        │   ├── etc/
+        │   ├── include/
+        │   ├── lib/
+        │   ├── libexec/
+        │   ├── share/
+        │   └── var/
+        ├── tmp/            # $TMPDIR
+        └── metadata/
+            └── system.json
 ```
 
 The final values for Termux's build properties must be set deliberately for `com.soulz3r.nvim` and this app-private layout. We must not mix official `com.termux` packages with packages built for our app.
@@ -67,22 +73,29 @@ The Termux package repository does not have one blanket license for every file. 
 
 ## Current build-host blocker
 
-The current project builds on FreeBSD using Linuxulator to execute Android NDK Linux binaries. The standard Termux package build workflow is designed around its Linux build environment and Docker-based scripts. The existing Neovim cross-build does not provide that environment.
+**Decision: use a dedicated Linux builder for runtime bootstrap and package artifacts.** Keep the existing FreeBSD/Linuxulator workflow for building the Android application itself; do not port Termux's Docker-based package builder to FreeBSD. A hosted Linux CI runner can run the upstream Termux package-builder container without requiring a VM on the developer's FreeBSD machine.
 
-The upstream maintainer documentation currently notes issues with the main-branch `build-bootstraps.sh` workflow and points maintainers to an experimental branch as a workaround. We should inspect and test that script at our pinned revision before relying on it; we must not blindly build production artifacts from an unreviewed workaround branch.
+The bootstrap builder uses the pinned Termux package-source revision and the project-owned overlay at `patches/termux-packages/748c1b7b6880b576b095830d0bdfb9790f107141`. The overlay patches the upstream `scripts/properties.sh` assignments (they are not environment-variable overrides): `TERMUX_APP__PACKAGE_NAME=com.soulz3r.nvim` and `TERMUX__ROOTFS_SUBDIR=files/systems/system-001`. Upstream `home` and `usr` subdirectories are retained, yielding the same logical `home` and `usr` paths as RuntimeManager. It intentionally leaves the upstream repository identity as `com.termux`; the pinned builder currently uses that identity to decide whether prebuilt dependencies may be downloaded, so the custom build must compile packages locally rather than reuse official Termux binaries. The overlay has unit tests for the exact assignments, idempotence, and fail-closed source changes. See [the overlay README](../patches/termux-packages/748c1b7b6880b576b095830d0bdfb9790f107141/README.md). Artifacts must be checksummed and versioned with their source revision and builder image identity.
 
-Therefore, fetching the package source is safe and useful for inspection, but it does **not** mean we can build a working custom-prefix bootstrap on the current host yet. Before integrating it into `build.sh`, we must prove a reproducible package/bootstrap build path that works with the no-VM constraint. We must not silently fall back to the official `com.termux` repository because those packages are not relocatable to our app's private prefix.
+**Android execution is a separate hard gate.** This app targets API 36. Android 10+ blocks direct execution of writable app-data files for apps targeting API 29 or newer. The bundled Neovim executable is packaged in the APK native-library area; binaries installed later under the writable prefix need the `termux-exec` `system_linker_exec` workaround and must be tested on-device. RuntimeManager exports `LD_PRELOAD` only when the bootstrap's `libtermux-exec-ld-preload.so` exists and deliberately leaves `LD_LIBRARY_PATH` empty. Termux-built Android binaries are expected to use an absolute `DT_RUNPATH` for prefix libraries.
 
-This is the gating decision for the runtime project. Possible future routes are adapting the package build scripts to the available FreeBSD/Linuxulator toolchain, or using a separately controlled build host to produce signed/verified package artifacts. Neither is implemented here.
+At this pinned upstream revision, `scripts/build-bootstraps.sh` has two different formats. Its default mode generates the legacy APT/dpkg bootstrap for Android 7 through 9. The `--android10` flag generates the Android 10+ bootstrap format described upstream as the APK packaging-system mode; it omits APT/dpkg metadata and includes `proot`. This is not an APT bootstrap with a different linker setting. We have not chosen either format for this app. First prove the API-36 `termux-exec` linker-backed preload on the target device, then decide which bootstrap/package-manager format is compatible with the native Neovim process model. See the upstream [maintainer bootstrap instructions](https://github.com/termux/termux-packages/wiki/For-maintainers), [Android execution policy](https://github.com/termux/termux-packages/wiki/Termux-execution-environment#app-data-file-execute-restrictions), and [Termux execution environment](https://github.com/termux/termux-packages/wiki/Termux-execution-environment).
+
+
+
+**Path identity is an additional release gate.** Termux's package properties derive `TERMUX_APP__DATA_DIR` from the literal `/data/data/com.soulz3r.nvim`, while RuntimeManager derives its root from Android `Context.getFilesDir()`. Verify on the actual device that the configured prefix path used by Termux and the absolute path used by RuntimeManager resolve to the same directory and are interpreted as inside the app-data directory by `termux-exec`. Android may expose compatibility aliases such as `/data/data` and `/data/user/0`; do not assume string equality or symlink handling without testing. The bootstrap must not be built or installed until this check passes.
+
+This is the gating decision for the runtime project. The selected build-host architecture is Linux CI; the API-36 bootstrap mode and on-device execution bridge remain unproven and are not advertised as working functionality.
 
 ## Runtime execution requirements
 
 Once a custom bootstrap exists, the process launcher must supply a deliberate environment rather than blindly inheriting the Android app environment. At minimum, the runtime integration needs to define:
 
 - `HOME` and `PREFIX`;
-- `PATH` with our prefix's `bin` first;
+- `TERMUX_APP__DATA_DIR` from Android `ApplicationInfo.dataDir`, plus `TERMUX_APP__LEGACY_DATA_DIR` only when the legacy alias is accessible;
+- `PATH=$PREFIX/bin` only; Android system tools are invoked by absolute path. Keep this contract until package execution is validated;
 - `TMPDIR`;
-- `LD_LIBRARY_PATH` for prefix libraries;
+- `LD_LIBRARY_PATH` remains explicitly empty in the current contract; package libraries must use the validated absolute `DT_RUNPATH` strategy;
 - the Termux execution compatibility preload, where required by the selected package set;
 - `LANG`, locale, and other runtime variables required by packages.
 

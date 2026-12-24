@@ -5,16 +5,18 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.InputType;
-import android.view.Gravity;
+import android.view.ActionMode;
+import android.view.ContextMenu;
 import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.PopupMenu;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -47,8 +49,40 @@ public final class NvimInputView extends View {
                      int grid, int row, int column);
     }
 
+    public interface ShareSink {
+        void shareClipboard(String title);
+    }
+
+    public interface ClipboardSink {
+        void copyText(String text);
+    }
+
+    private static final int ACTION_COPY = 1;
+    private static final int ACTION_PASTE = 2;
+    private static final int ACTION_SELECT_ALL = 3;
+    private static final int ACTION_MORE = 4;
+
+    private static final int CONTEXT_SELECT_ALL = 11;
+    private static final int CONTEXT_SELECT_TO_TOP = 12;
+    private static final int CONTEXT_SELECT_TO_BOTTOM = 13;
+    private static final int CONTEXT_CUT = 14;
+    private static final int CONTEXT_COPY_MESSAGES = 15;
+    private static final int CONTEXT_SHARE_SELECTED = 16;
+    private static final int CONTEXT_SHARE_MESSAGES = 17;
+
     private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
+
+    /*
+     * Neovim's built-in intro needs at least 50 columns and about 21 rows.
+     * Keep a little room beyond those thresholds so statuslines and rounding
+     * cannot make the intro disappear on compact phone displays.
+     */
+    private static final int STARTUP_TARGET_COLUMNS = 52;
+    private static final int STARTUP_TARGET_ROWS = 23;
+    private static final float PREFERRED_TEXT_SIZE_SP = 15f;
+    private static final float MIN_TEXT_SIZE_DP = 9.5f;
+
     private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_CONTAINER_ITEMS = 100000;
     private static final int MAX_GRID_CELLS = 262144;
@@ -137,9 +171,22 @@ public final class NvimInputView extends View {
     private InputSink inputSink;
     private UiSizeSink uiSizeSink;
     private MouseSink mouseSink;
+    private ShareSink shareSink;
+    private ClipboardSink clipboardSink;
+    private ActionMode selectionActionMode;
+    private float contextAnchorX;
+    private float contextAnchorY;
+    private boolean commandBlockSelectionActive;
+    private int commandBlockSelectionAnchorLine = -1;
+    private int commandBlockSelectionAnchorColumn;
+    private int commandBlockSelectionFocusLine = -1;
+    private int commandBlockSelectionFocusColumn;
+    private int messageHandleDragging;
     private boolean touchPressed;
     private boolean touchScrolling;
     private boolean touchMousePressed;
+    private boolean touchCommandBlock;
+    private boolean selectionContextIsCommandBlock;
     private boolean longPressTriggered;
     private boolean longPressMoved;
     private boolean mouseEnabled = true;
@@ -147,9 +194,26 @@ public final class NvimInputView extends View {
     private float touchStartY;
     private final Runnable longPressRunnable = () -> {
         if (touchPressed && !touchScrolling && !touchMousePressed) {
-            sendMouse("press", touchStartX, touchStartY);
-            touchMousePressed = true;
+            touchCommandBlock = isCommandBlockAt(touchStartY);
+            if (touchCommandBlock) {
+                selectCommandBlockWordAt(touchStartX, touchStartY);
+            } else {
+                sendMouse("press", touchStartX, touchStartY);
+                touchMousePressed = true;
+            }
             longPressTriggered = true;
+            selectionContextIsCommandBlock = touchCommandBlock;
+            if (!touchCommandBlock) {
+                send("viw");
+            }
+            /*
+             * Do not start Android ActionMode while the pointer is still down.
+             * Starting contextual action mode can cancel/intercept the active
+             * gesture on some Android versions, which stops our command-block
+             * drag selection and can send the user back to the editor. Keep
+             * ownership of the gesture until ACTION_UP, then show the toolbar.
+             */
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
     };
     private float touchLastY;
@@ -214,20 +278,104 @@ public final class NvimInputView extends View {
         setFocusable(true);
         setFocusableInTouchMode(true);
         setClickable(true);
+        setLongClickable(true);
+        setOnCreateContextMenuListener((menu, view, menuInfo) -> {
+            menu.add(Menu.NONE, CONTEXT_SELECT_ALL, Menu.NONE, "Select all")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SELECT_TO_TOP, Menu.NONE, "Select to top")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SELECT_TO_BOTTOM, Menu.NONE, "Select to bottom")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            if (!selectionContextIsCommandBlock) {
+                menu.add(Menu.NONE, CONTEXT_CUT, Menu.NONE, "Cut")
+                        .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            }
+            menu.add(Menu.NONE, CONTEXT_COPY_MESSAGES, Menu.NONE, "Copy :messages")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SHARE_SELECTED, Menu.NONE, "Share selected text")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SHARE_MESSAGES, Menu.NONE, "Share :messages")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+        });
         setBackgroundColor(DEFAULT_BG);
 
         textPaint.setColor(DEFAULT_FG);
-        textPaint.setTextSize(15f * getResources().getDisplayMetrics().scaledDensity);
         textPaint.setTypeface(Typeface.MONOSPACE);
         textPaint.setSubpixelText(true);
-
-        Paint.FontMetrics metrics = textPaint.getFontMetrics();
-        cellWidth = Math.max(1f, textPaint.measureText("M"));
-        cellHeight = Math.max(1f, metrics.descent - metrics.ascent + metrics.leading);
-        baselineOffset = -metrics.ascent;
+        updateCellMetrics(0, 0);
         fillPaint.setStyle(Paint.Style.FILL);
         linePaint.setStyle(Paint.Style.STROKE);
         linePaint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density));
+    }
+
+    /**
+     * Chooses the largest readable font that leaves enough grid cells for
+     * Neovim's native intro screen. The intro is intentionally suppressed by
+     * Neovim when the grid is too narrow or too short, so sizing the Android
+     * view from a fixed font size is not sufficient on phones.
+     */
+    private void updateCellMetrics(int availableWidth, int availableHeight) {
+        android.util.DisplayMetrics display =
+                getResources().getDisplayMetrics();
+        float minimumSize = MIN_TEXT_SIZE_DP * display.density;
+        float preferredSize = PREFERRED_TEXT_SIZE_SP * display.scaledDensity;
+        float selectedSize = preferredSize;
+
+        if (availableWidth > 0 && availableHeight > 0) {
+            textPaint.setTextSize(minimumSize);
+            if (fitsStartupGrid(availableWidth, availableHeight)) {
+                float low = minimumSize;
+                float high = Math.max(minimumSize, preferredSize);
+
+                // Find the largest size that still gives the startup grid
+                // enough columns and rows. A fixed number of iterations is
+                // deterministic and more than precise enough for pixel sizing.
+                for (int iteration = 0; iteration < 16; iteration++) {
+                    float candidate = (low + high) * 0.5f;
+                    textPaint.setTextSize(candidate);
+                    if (fitsStartupGrid(availableWidth, availableHeight)) {
+                        low = candidate;
+                    } else {
+                        high = candidate;
+                    }
+                }
+                selectedSize = low;
+            } else {
+                // Extremely compact windows still get the smallest supported
+                // text size instead of silently shrinking the Neovim grid.
+                selectedSize = minimumSize;
+            }
+        }
+
+        textPaint.setTextSize(selectedSize);
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        float lineHeight = Math.max(1f,
+                metrics.descent - metrics.ascent + metrics.leading);
+        cellWidth = measureCellWidth();
+        cellHeight = Math.max(1f, (float) Math.ceil(lineHeight));
+        baselineOffset = (cellHeight - lineHeight) * 0.5f - metrics.ascent;
+    }
+
+    private boolean fitsStartupGrid(int availableWidth, int availableHeight) {
+        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        float lineHeight = Math.max(1f,
+                metrics.descent - metrics.ascent + metrics.leading);
+        float candidateCellWidth = measureCellWidth();
+        float candidateCellHeight = Math.max(1f, (float) Math.ceil(lineHeight));
+        return availableWidth / candidateCellWidth >= STARTUP_TARGET_COLUMNS
+                && availableHeight / candidateCellHeight >= STARTUP_TARGET_ROWS;
+    }
+
+    /*
+     * The intro logo uses box-drawing characters. Include their measured
+     * fallback-font advances when defining a terminal cell, rather than
+     * assuming every Android monospace fallback has the same width as "M".
+     */
+    private float measureCellWidth() {
+        return Math.max(1f, Math.max(textPaint.measureText("M"),
+                Math.max(textPaint.measureText("│"),
+                        Math.max(textPaint.measureText("╲"),
+                                textPaint.measureText("─")))));
     }
 
     public void setInputSink(InputSink sink) {
@@ -246,6 +394,14 @@ public final class NvimInputView extends View {
 
     public void setMouseSink(MouseSink sink) {
         mouseSink = sink;
+    }
+
+    public void setShareSink(ShareSink sink) {
+        shareSink = sink;
+    }
+
+    public void setClipboardSink(ClipboardSink sink) {
+        clipboardSink = sink;
     }
 
     private void sendMouse(String action, float x, float y) {
@@ -432,6 +588,7 @@ public final class NvimInputView extends View {
         }
         if ("cmdline_block_hide".equals(name)) {
             commandBlockLines.clear();
+            clearCommandBlockSelection();
             return;
         }
         if ("mouse_on".equals(name)) {
@@ -584,6 +741,7 @@ public final class NvimInputView extends View {
                 break;
             case "cmdline_block_show":
                 commandBlockLines.clear();
+                clearCommandBlockSelection();
                 if (!args.isEmpty() && args.get(0) instanceof List) {
                     for (Object line : (List<?>) args.get(0)) {
                         commandBlockLines.add(chunksToText(line));
@@ -987,7 +1145,9 @@ public final class NvimInputView extends View {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        updateCellMetrics(width, height);
         sendCurrentSize();
+        invalidate();
     }
 
     private void sendCurrentSize() {
@@ -1049,17 +1209,20 @@ public final class NvimInputView extends View {
         float lineTop = Math.max(0f, getHeight() - cellHeight);
         int blockCount = Math.min(commandBlockLines.size(),
                 Math.max(0, (int) (lineTop / cellHeight)));
+        int firstVisibleLine = commandBlockLines.size() - blockCount;
         for (int index = 0; index < blockCount; index++) {
-            String line = commandBlockLines.get(
-                    commandBlockLines.size() - blockCount + index);
+            int lineIndex = firstVisibleLine + index;
+            String line = commandBlockLines.get(lineIndex);
             float top = lineTop - (blockCount - index) * cellHeight;
             fillPaint.setColor(defaultBackground);
             canvas.drawRect(0f, top, getWidth(), top + cellHeight, fillPaint);
+            drawCommandBlockSelection(canvas, lineIndex, top, line);
             textPaint.setColor(defaultForeground);
             textPaint.setFakeBoldText(false);
             textPaint.setTextSkewX(0f);
             canvas.drawText(line, 0f, top + baselineOffset, textPaint);
         }
+        drawCommandBlockSelectionHandles(canvas);
 
         if (!commandLineVisible) {
             return;
@@ -1218,6 +1381,20 @@ public final class NvimInputView extends View {
         canvas.restoreToCount(popupSave);
     }
 
+    private void drawCellGlyph(Canvas canvas, String glyph,
+                               float cellLeft, float baseline) {
+        float glyphWidth = textPaint.measureText(glyph);
+        float drawX = cellLeft;
+        // Center single-cell fallback glyphs so the intro's box-drawing logo
+        // stays aligned even when Android's fallback font has a different
+        // advance from the primary monospace font. Wide graphemes keep their
+        // leading edge so they can occupy their full Neovim cell span.
+        if (glyphWidth <= cellWidth * 1.25f) {
+            drawX += Math.max(0f, (cellWidth - glyphWidth) * 0.5f);
+        }
+        canvas.drawText(glyph, drawX, baseline, textPaint);
+    }
+
     private void drawGrid(Canvas canvas, int grid, float originColumn,
                           float originRow, boolean opaqueBackground) {
         Cell[][] cells = grids.get(grid);
@@ -1265,7 +1442,7 @@ public final class NvimInputView extends View {
                 textPaint.setTextSkewX(style != null && style.italic ? -0.22f : 0f);
                 if ((style == null || !style.conceal)
                         && cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
-                    canvas.drawText(cell.text, left, baseline, textPaint);
+                    drawCellGlyph(canvas, cell.text, left, baseline);
                 }
                 textPaint.setAlpha(255);
                 if (style != null && (style.underline || style.undercurl
@@ -1396,7 +1573,7 @@ public final class NvimInputView extends View {
                     ? cursorStyle.bold : cellStyle != null && cellStyle.bold);
             textPaint.setTextSkewX(cursorStyle != null && cursorStyle.italic
                     ? -0.22f : cellStyle != null && cellStyle.italic ? -0.22f : 0f);
-            canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+            drawCellGlyph(canvas, cell.text, left, top + baselineOffset);
             textPaint.setFakeBoldText(false);
             textPaint.setTextSkewX(0f);
         }
@@ -1581,29 +1758,470 @@ public final class NvimInputView extends View {
     }
 
     private void showTouchContextMenu(float x, float y) {
-        PopupMenu menu = new PopupMenu(getContext(), this);
-        menu.setGravity(Gravity.TOP | Gravity.START);
+        contextAnchorX = Math.max(0f, Math.min(x, Math.max(0f, getWidth() - 1f)));
+        contextAnchorY = Math.max(0f, Math.min(y, Math.max(0f, getHeight() - 1f)));
 
-        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Copy");
-        menu.getMenu().add(Menu.NONE, 2, Menu.NONE, "Cut");
-        menu.getMenu().add(Menu.NONE, 3, Menu.NONE, "Paste");
-        menu.getMenu().add(Menu.NONE, 4, Menu.NONE, "Select all");
+        if (selectionActionMode != null) {
+            selectionActionMode.finish();
+            selectionActionMode = null;
+        }
 
-        menu.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1:
-                    return send("\"+y");
-                case 2:
-                    return send("\"+d");
-                case 3:
-                    return send("\"+p");
-                case 4:
-                    return send("<Esc>ggVG");
-                default:
-                    return false;
+        ActionMode.Callback2 callback = new ActionMode.Callback2() {
+            @Override
+            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                int show = MenuItem.SHOW_AS_ACTION_IF_ROOM
+                        | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
+                menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, "Copy").setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, "Paste").setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_SELECT_ALL, Menu.NONE, "Select all")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS
+                                | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, "More")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+                return true;
             }
-        });
-        menu.show();
+
+            @Override
+            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                return false;
+            }
+
+            @Override
+            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                switch (item.getItemId()) {
+                    case ACTION_COPY: {
+                        boolean copied;
+                        if (selectionContextIsCommandBlock && commandBlockSelectionActive) {
+                            copied = copyCommandBlockSelection();
+                        } else if (selectionContextIsCommandBlock) {
+                            copied = copyMessagesToClipboard();
+                        } else {
+                            copied = send("\"+y");
+                        }
+                        mode.finish();
+                        return copied;
+                    }
+                    case ACTION_SELECT_ALL:
+                        if (selectionContextIsCommandBlock) {
+                            return selectAllCommandBlockLines();
+                        }
+                        return send("<Esc>ggVG");
+                    case ACTION_PASTE: {
+                        boolean pasted = send("\"+p");
+                        mode.finish();
+                        return pasted;
+                    }
+                    case ACTION_MORE:
+                        mode.finish();
+                        postDelayed(() -> showContextMenu(contextAnchorX, contextAnchorY), 80L);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            @Override
+            public void onDestroyActionMode(ActionMode mode) {
+                if (selectionActionMode == mode) {
+                    selectionActionMode = null;
+                }
+            }
+
+            @Override
+            public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+                int left = Math.max(0, Math.min(Math.round(contextAnchorX),
+                        Math.max(0, getWidth() - 1)));
+                int top = Math.max(0, Math.min(Math.round(contextAnchorY),
+                        Math.max(0, getHeight() - 1)));
+                int right = Math.min(getWidth(), left + Math.max(1, Math.round(cellWidth)));
+                int bottom = Math.min(getHeight(), top + Math.max(1, Math.round(cellHeight)));
+                outRect.set(left, top, Math.max(left + 1, right), Math.max(top + 1, bottom));
+            }
+        };
+
+        selectionActionMode = startActionMode(callback, ActionMode.TYPE_PRIMARY);
+        if (selectionActionMode == null) {
+            showContextMenu(contextAnchorX, contextAnchorY);
+        }
+    }
+
+    private boolean handleTouchContextMenuItem(MenuItem item) {
+        switch (item.getItemId()) {
+            case CONTEXT_SELECT_ALL: {
+                boolean selected = selectionContextIsCommandBlock
+                        ? selectAllCommandBlockLines() : send("<Esc>ggVG");
+                if (selected) {
+                    postDelayed(() -> showTouchContextMenu(
+                            contextAnchorX, contextAnchorY), 180L);
+                }
+                return selected;
+            }
+            case CONTEXT_SELECT_TO_TOP: {
+                boolean selected = selectionContextIsCommandBlock
+                        ? selectCommandBlockToTop() : send("<Esc>vgg");
+                if (selected) {
+                    postDelayed(() -> showTouchContextMenu(
+                            contextAnchorX, contextAnchorY), 180L);
+                }
+                return selected;
+            }
+            case CONTEXT_SELECT_TO_BOTTOM: {
+                boolean selected = selectionContextIsCommandBlock
+                        ? selectCommandBlockToBottom() : send("<Esc>vG");
+                if (selected) {
+                    postDelayed(() -> showTouchContextMenu(
+                            contextAnchorX, contextAnchorY), 180L);
+                }
+                return selected;
+            }
+            case CONTEXT_CUT:
+                return send("\"+d");
+            case CONTEXT_COPY_MESSAGES:
+                return copyMessagesToClipboard();
+            case CONTEXT_SHARE_SELECTED:
+                if (selectionContextIsCommandBlock && commandBlockSelectionActive) {
+                    if (!copyCommandBlockSelection()) {
+                        return false;
+                    }
+                    if (shareSink != null) {
+                        shareSink.shareClipboard("Share selected text");
+                    }
+                    return true;
+                }
+                if (!send("\"+y")) {
+                    return false;
+                }
+                shareClipboardAfterCopy("Share selected text");
+                return true;
+            case CONTEXT_SHARE_MESSAGES:
+                if (!copyMessagesToClipboard()) {
+                    return false;
+                }
+                shareClipboardAfterCopy("Share :messages");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private boolean copyMessagesToClipboard() {
+        return sendCommand("lua vim.fn.setreg('+', vim.fn.execute('messages'))");
+    }
+
+    private int visibleCommandBlockCount() {
+        if (commandBlockLines.isEmpty() || cellHeight <= 0f) {
+            return 0;
+        }
+        float lineTop = Math.max(0f, getHeight() - cellHeight);
+        return Math.min(commandBlockLines.size(),
+                Math.max(0, (int) (lineTop / cellHeight)));
+    }
+
+    private int firstVisibleCommandBlockLine(int visibleCount) {
+        return Math.max(0, commandBlockLines.size() - visibleCount);
+    }
+
+    private boolean isCommandBlockAt(float y) {
+        int visibleCount = visibleCommandBlockCount();
+        if (visibleCount <= 0) {
+            return false;
+        }
+        float lineTop = Math.max(0f, getHeight() - cellHeight);
+        float blockTop = lineTop - visibleCount * cellHeight;
+        return y >= blockTop && y < lineTop;
+    }
+
+    private int[] commandBlockPositionAt(float x, float y) {
+        int visibleCount = visibleCommandBlockCount();
+        if (visibleCount <= 0) {
+            return new int[]{0, 0};
+        }
+
+        float lineTop = Math.max(0f, getHeight() - cellHeight);
+        float blockTop = lineTop - visibleCount * cellHeight;
+        int visibleRow = Math.max(0, Math.min(visibleCount - 1,
+                (int) ((y - blockTop) / cellHeight)));
+        int lineIndex = firstVisibleCommandBlockLine(visibleCount) + visibleRow;
+        String line = commandBlockLines.get(lineIndex);
+
+        float targetX = Math.max(0f, x);
+        float measuredX = 0f;
+        int column = 0;
+        while (column < line.length()) {
+            int next = column + Character.charCount(line.codePointAt(column));
+            float width = textPaint.measureText(line, column, next);
+            if (targetX < measuredX + width / 2f) {
+                break;
+            }
+            measuredX += width;
+            column = next;
+        }
+        return new int[]{lineIndex, column};
+    }
+
+    private static boolean isWordCodePoint(int codePoint) {
+        return Character.isLetterOrDigit(codePoint) || codePoint == '_';
+    }
+
+    private int[] commandBlockWordRange(String line, int column) {
+        if (line.isEmpty()) {
+            return new int[]{0, 0};
+        }
+
+        int start = Math.max(0, Math.min(column, line.length()));
+        if (start == line.length()) {
+            start = line.offsetByCodePoints(start, -1);
+        }
+
+        int codePoint = line.codePointAt(start);
+        int end = start + Character.charCount(codePoint);
+        if (isWordCodePoint(codePoint)) {
+            while (start > 0) {
+                int previous = line.codePointBefore(start);
+                if (!isWordCodePoint(previous)) {
+                    break;
+                }
+                start -= Character.charCount(previous);
+            }
+            while (end < line.length()) {
+                int next = line.codePointAt(end);
+                if (!isWordCodePoint(next)) {
+                    break;
+                }
+                end += Character.charCount(next);
+            }
+        }
+        return new int[]{start, end};
+    }
+
+    private void selectCommandBlockWordAt(float x, float y) {
+        if (!isCommandBlockAt(y)) {
+            return;
+        }
+        int[] position = commandBlockPositionAt(x, y);
+        String line = commandBlockLines.get(position[0]);
+        int[] range = commandBlockWordRange(line, position[1]);
+        commandBlockSelectionAnchorLine = position[0];
+        commandBlockSelectionAnchorColumn = range[0];
+        commandBlockSelectionFocusLine = position[0];
+        commandBlockSelectionFocusColumn = range[1];
+        commandBlockSelectionActive = true;
+        invalidate();
+    }
+
+    private void updateCommandBlockSelectionFocus(float x, float y) {
+        if (!commandBlockSelectionActive || commandBlockLines.isEmpty()) {
+            return;
+        }
+        int[] position = commandBlockPositionAt(x, y);
+        commandBlockSelectionFocusLine = position[0];
+        commandBlockSelectionFocusColumn = position[1];
+        invalidate();
+    }
+
+    private static int compareCommandBlockPosition(int leftLine, int leftColumn,
+                                                   int rightLine, int rightColumn) {
+        int byLine = Integer.compare(leftLine, rightLine);
+        return byLine != 0 ? byLine : Integer.compare(leftColumn, rightColumn);
+    }
+
+    private int[] normalizedCommandBlockSelection() {
+        int comparison = compareCommandBlockPosition(
+                commandBlockSelectionAnchorLine, commandBlockSelectionAnchorColumn,
+                commandBlockSelectionFocusLine, commandBlockSelectionFocusColumn);
+        if (comparison <= 0) {
+            return new int[]{commandBlockSelectionAnchorLine,
+                    commandBlockSelectionAnchorColumn,
+                    commandBlockSelectionFocusLine,
+                    commandBlockSelectionFocusColumn};
+        }
+        return new int[]{commandBlockSelectionFocusLine,
+                commandBlockSelectionFocusColumn,
+                commandBlockSelectionAnchorLine,
+                commandBlockSelectionAnchorColumn};
+    }
+
+    private String getSelectedCommandBlockText() {
+        if (!commandBlockSelectionActive || commandBlockLines.isEmpty()) {
+            return "";
+        }
+
+        int[] range = normalizedCommandBlockSelection();
+        int startLine = Math.max(0, Math.min(range[0], commandBlockLines.size() - 1));
+        int endLine = Math.max(startLine, Math.min(range[2], commandBlockLines.size() - 1));
+        StringBuilder selected = new StringBuilder();
+        for (int lineIndex = startLine; lineIndex <= endLine; lineIndex++) {
+            String line = commandBlockLines.get(lineIndex);
+            int start = lineIndex == startLine ? range[1] : 0;
+            int end = lineIndex == endLine ? range[3] : line.length();
+            start = Math.max(0, Math.min(start, line.length()));
+            end = Math.max(start, Math.min(end, line.length()));
+            selected.append(line, start, end);
+            if (lineIndex < endLine) {
+                selected.append('\n');
+            }
+        }
+        return selected.toString();
+    }
+
+    private boolean copyCommandBlockSelection() {
+        String selected = getSelectedCommandBlockText();
+        if (selected.isEmpty() || clipboardSink == null) {
+            return false;
+        }
+        clipboardSink.copyText(selected);
+        return true;
+    }
+
+    private boolean selectAllCommandBlockLines() {
+        if (commandBlockLines.isEmpty()) {
+            return false;
+        }
+        commandBlockSelectionAnchorLine = 0;
+        commandBlockSelectionAnchorColumn = 0;
+        commandBlockSelectionFocusLine = commandBlockLines.size() - 1;
+        commandBlockSelectionFocusColumn =
+                commandBlockLines.get(commandBlockLines.size() - 1).length();
+        commandBlockSelectionActive = true;
+        invalidate();
+        return true;
+    }
+
+    private boolean selectCommandBlockToTop() {
+        if (!commandBlockSelectionActive || commandBlockLines.isEmpty()) {
+            return false;
+        }
+        commandBlockSelectionFocusLine = 0;
+        commandBlockSelectionFocusColumn = 0;
+        invalidate();
+        return true;
+    }
+
+    private boolean selectCommandBlockToBottom() {
+        if (!commandBlockSelectionActive || commandBlockLines.isEmpty()) {
+            return false;
+        }
+        commandBlockSelectionFocusLine = commandBlockLines.size() - 1;
+        commandBlockSelectionFocusColumn =
+                commandBlockLines.get(commandBlockSelectionFocusLine).length();
+        invalidate();
+        return true;
+    }
+
+    private void clearCommandBlockSelection() {
+        commandBlockSelectionActive = false;
+        commandBlockSelectionAnchorLine = -1;
+        commandBlockSelectionAnchorColumn = 0;
+        commandBlockSelectionFocusLine = -1;
+        commandBlockSelectionFocusColumn = 0;
+        messageHandleDragging = 0;
+        invalidate();
+    }
+
+    private float[] commandBlockHandlePosition(boolean startHandle) {
+        if (!commandBlockSelectionActive || commandBlockLines.isEmpty()) {
+            return null;
+        }
+        int[] range = normalizedCommandBlockSelection();
+        int lineIndex = startHandle ? range[0] : range[2];
+        int column = startHandle ? range[1] : range[3];
+
+        int visibleCount = visibleCommandBlockCount();
+        if (visibleCount <= 0) {
+            return null;
+        }
+        int firstVisible = firstVisibleCommandBlockLine(visibleCount);
+        int lastVisible = firstVisible + visibleCount - 1;
+        if (lineIndex < firstVisible) {
+            lineIndex = firstVisible;
+            column = 0;
+        } else if (lineIndex > lastVisible) {
+            lineIndex = lastVisible;
+            column = commandBlockLines.get(lineIndex).length();
+        }
+
+        String line = commandBlockLines.get(lineIndex);
+        column = Math.max(0, Math.min(column, line.length()));
+        float lineTop = Math.max(0f, getHeight() - cellHeight);
+        float top = lineTop - (visibleCount - (lineIndex - firstVisible)) * cellHeight;
+        float x = textPaint.measureText(line, 0, column);
+        float y = top + cellHeight - 2f * getResources().getDisplayMetrics().density;
+        return new float[]{x, y};
+    }
+
+    private int hitTestCommandBlockSelectionHandle(float x, float y) {
+        if (!commandBlockSelectionActive) {
+            return 0;
+        }
+        float radius = Math.max(18f,
+                20f * getResources().getDisplayMetrics().density);
+        float[] start = commandBlockHandlePosition(true);
+        float[] end = commandBlockHandlePosition(false);
+        float startDistance = start == null
+                ? Float.MAX_VALUE : (float) Math.hypot(x - start[0], y - start[1]);
+        float endDistance = end == null
+                ? Float.MAX_VALUE : (float) Math.hypot(x - end[0], y - end[1]);
+        if (startDistance > radius && endDistance > radius) {
+            return 0;
+        }
+        return startDistance <= endDistance ? 1 : 2;
+    }
+
+    private void drawCommandBlockSelection(Canvas canvas, int lineIndex,
+                                           float top, String line) {
+        if (!commandBlockSelectionActive) {
+            return;
+        }
+        int[] range = normalizedCommandBlockSelection();
+        if (lineIndex < range[0] || lineIndex > range[2]) {
+            return;
+        }
+
+        int start = lineIndex == range[0] ? range[1] : 0;
+        int end = lineIndex == range[2] ? range[3] : line.length();
+        start = Math.max(0, Math.min(start, line.length()));
+        end = Math.max(start, Math.min(end, line.length()));
+        float left = textPaint.measureText(line, 0, start);
+        float right = textPaint.measureText(line, 0, end);
+        if (right <= left) {
+            right = left + cellWidth;
+        }
+        fillPaint.setColor(0x805A8DEE);
+        canvas.drawRect(left, top, Math.min(getWidth(), right),
+                top + cellHeight, fillPaint);
+    }
+
+    private void drawCommandBlockSelectionHandles(Canvas canvas) {
+        float[] start = commandBlockHandlePosition(true);
+        float[] end = commandBlockHandlePosition(false);
+        if (start == null || end == null) {
+            return;
+        }
+
+        float density = getResources().getDisplayMetrics().density;
+        float radius = Math.max(3f, 4f * density);
+        fillPaint.setColor(0xff8ab4f8);
+        linePaint.setColor(0xff8ab4f8);
+        linePaint.setStrokeWidth(Math.max(1f, density * 2f));
+        for (float[] point : new float[][]{start, end}) {
+            canvas.drawLine(point[0], point[1] - 7f * density,
+                    point[0], point[1], linePaint);
+            canvas.drawCircle(point[0], point[1], radius, fillPaint);
+        }
+    }
+
+    private void shareClipboardAfterCopy(String title) {
+        if (shareSink == null) {
+            return;
+        }
+        // The clipboard provider writes a file which MainActivity observes before
+        // publishing the new text to Android's system clipboard.
+        postDelayed(() -> {
+            ShareSink sink = shareSink;
+            if (sink != null) {
+                sink.shareClipboard(title);
+            }
+        }, 500L);
     }
 
     private boolean handleHardwareKey(KeyEvent event) {
@@ -1687,8 +2305,46 @@ public final class NvimInputView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (messageHandleDragging != 0) {
+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                    || event.getActionMasked() == MotionEvent.ACTION_UP) {
+                int[] position = commandBlockPositionAt(event.getX(), event.getY());
+                boolean anchorIsStart = compareCommandBlockPosition(
+                        commandBlockSelectionAnchorLine, commandBlockSelectionAnchorColumn,
+                        commandBlockSelectionFocusLine, commandBlockSelectionFocusColumn) <= 0;
+                boolean moveAnchor = (messageHandleDragging == 1) == anchorIsStart;
+                if (moveAnchor) {
+                    commandBlockSelectionAnchorLine = position[0];
+                    commandBlockSelectionAnchorColumn = position[1];
+                } else {
+                    commandBlockSelectionFocusLine = position[0];
+                    commandBlockSelectionFocusColumn = position[1];
+                }
+                invalidate();
+                if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                    messageHandleDragging = 0;
+                }
+                return true;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                messageHandleDragging = 0;
+                invalidate();
+                return true;
+            }
+        }
+
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                int selectionHandle = hitTestCommandBlockSelectionHandle(
+                        event.getX(), event.getY());
+                if (selectionHandle != 0) {
+                    messageHandleDragging = selectionHandle;
+                    removeCallbacks(longPressRunnable);
+                    return true;
+                }
+                if (commandBlockSelectionActive) {
+                    clearCommandBlockSelection();
+                }
                 if (handlePopupTap(event.getX(), event.getY())) {
                     requestFocus();
                     return true;
@@ -1697,6 +2353,8 @@ public final class NvimInputView extends View {
                 touchPressed = true;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
+                selectionContextIsCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 touchStartX = event.getX();
@@ -1714,7 +2372,7 @@ public final class NvimInputView extends View {
                     float dy = y - touchStartY;
                     float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
 
-                    if (!touchScrolling && !touchMousePressed
+                    if (!touchCommandBlock && !touchScrolling && !touchMousePressed
                             && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
                         removeCallbacks(longPressRunnable);
                         if (Math.abs(dy) >= Math.abs(dx)) {
@@ -1729,6 +2387,15 @@ public final class NvimInputView extends View {
                     if (longPressTriggered
                             && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
                         longPressMoved = true;
+                    }
+
+                    if (touchCommandBlock && longPressTriggered) {
+                        if (Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
+                            longPressMoved = true;
+                            updateCommandBlockSelectionFocus(x, y);
+                        }
+                        touchLastY = y;
+                        return true;
                     }
 
                     if (touchScrolling) {
@@ -1749,7 +2416,11 @@ public final class NvimInputView extends View {
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPressRunnable);
                 boolean openContextMenu = touchPressed && longPressTriggered;
-                if (touchPressed && !touchScrolling) {
+                boolean showKeyboard = !openContextMenu && !touchScrolling;
+                if (touchCommandBlock && longPressTriggered && longPressMoved) {
+                    updateCommandBlockSelectionFocus(event.getX(), event.getY());
+                }
+                if (touchPressed && !touchScrolling && !touchCommandBlock) {
                     if (longPressTriggered && longPressMoved) {
                         // ACTION_UP can carry a newer position than the last
                         // ACTION_MOVE. Deliver it before release so Neovim's
@@ -1763,24 +2434,21 @@ public final class NvimInputView extends View {
                     }
                 }
                 if (openContextMenu) {
-                    if (!longPressMoved) {
-                        // A stationary long-press selects the word under the
-                        // pointer. A dragged long-press keeps Neovim's mouse
-                        // selection instead of replacing it.
+                    selectionContextIsCommandBlock = touchCommandBlock;
+                    if (!longPressMoved && !touchCommandBlock) {
                         send("viw");
                     }
-                    // Show actions only after the selection gesture is
-                    // complete, using the finger's release position.
                     showTouchContextMenu(event.getX(), event.getY());
                 }
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (manager != null) {
+                if (manager != null && showKeyboard) {
                     manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
                 }
                 performClick();
@@ -1793,6 +2461,7 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 return true;
@@ -1804,6 +2473,7 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 return true;

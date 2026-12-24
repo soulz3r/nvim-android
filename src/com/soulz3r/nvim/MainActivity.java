@@ -1,6 +1,7 @@
 package com.soulz3r.nvim;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -8,16 +9,18 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.Toast;
 
 import java.io.File;
@@ -62,8 +65,7 @@ public final class MainActivity extends Activity {
     private String pendingOpenPath;
     private final AtomicLong documentImportGeneration = new AtomicLong();
 
-    private native String nativeStart(String executable, String runtime,
-                                      String homeDirectory, String clipboardDirectory);
+    private native String nativeStart(String executable, String[] environment);
     private native boolean nativeUiAttach(int columns, int rows);
     private native void nativeUiFocus(boolean gained);
     private native boolean nativeInput(String input);
@@ -74,8 +76,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Keep the full editor grid available for Neovim's native intro.
+        // NvimInputView opens the system IME on the first user interaction.
         getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         FrameLayout root = new FrameLayout(this);
@@ -127,7 +131,47 @@ public final class MainActivity extends Activity {
         if (!handleIncomingIntent(getIntent())) {
             restoreDocumentState();
         }
-        startNeovim();
+        if (getPreferences(MODE_PRIVATE).contains("system_display_name")) {
+            startNeovim();
+        } else {
+            promptForSystemName();
+        }
+    }
+
+    private void promptForSystemName() {
+        EditText nameInput = new EditText(this);
+        nameInput.setSingleLine(true);
+        nameInput.setHint("e.g. Personal");
+        nameInput.setText("Personal");
+        nameInput.setSelection(nameInput.length());
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Name your system")
+                .setMessage("This is a display name only. It will not affect storage paths.")
+                .setView(nameInput)
+                .setPositiveButton("Continue", null)
+                .setNegativeButton("Exit", (ignored, which) -> finish())
+                .setCancelable(false)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            android.widget.Button continueButton =
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            continueButton.setOnClickListener(view -> {
+                String displayName = nameInput.getText().toString();
+                try {
+                    RuntimeManager.validateDisplayName(displayName);
+                } catch (IOException invalidName) {
+                    nameInput.setError(invalidName.getMessage());
+                    return;
+                }
+                getPreferences(MODE_PRIVATE).edit()
+                        .putString("system_display_name", displayName.trim())
+                        .apply();
+                dialog.dismiss();
+                startNeovim();
+            });
+        });
+        dialog.show();
     }
 
     private void startClipboardIntegration(File directory) {
@@ -167,6 +211,32 @@ public final class MainActivity extends Activity {
         }
         CharSequence text = clip.getItemAt(0).coerceToText(this);
         return text == null ? "" : text.toString();
+    }
+
+    private void copyTextToAndroidClipboard(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        if (clipboardManager == null) {
+            clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        }
+        if (clipboardManager != null) {
+            clipboardManager.setPrimaryClip(ClipData.newPlainText("Neovim", text));
+            updateClipboardInput();
+        }
+    }
+
+    private void shareClipboard(String title) {
+        String text = readAndroidClipboardText();
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+        shareIntent.setType("text/plain");
+        shareIntent.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(shareIntent, title));
     }
 
     private void updateClipboardInput() {
@@ -545,20 +615,14 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File runtime = installRuntime();
+                RuntimeManager.SystemEnvironment system =
+                        new RuntimeManager(this).prepareActiveSystem(
+                                getPreferences(MODE_PRIVATE).getString("system_display_name", "Default"));
 
-                File home = new File(getFilesDir(), "home");
-                File config = new File(home, ".config");
-                File data = new File(home, ".local/share");
-                File state = new File(home, ".local/state");
-                File cache = new File(home, ".cache");
+                File home = system.homeDirectory;
                 File clipboard = new File(home, ".local/share/nvim-android/clipboard");
-                if ((!home.exists() && !home.mkdirs())
-                        || (!config.exists() && !config.mkdirs())
-                        || (!data.exists() && !data.mkdirs())
-                        || (!state.exists() && !state.mkdirs())
-                        || (!cache.exists() && !cache.mkdirs())
-                        || (!clipboard.exists() && !clipboard.mkdirs())) {
-                    throw new IOException("Could not create Neovim's private home directories");
+                if (!clipboard.isDirectory() && !clipboard.mkdirs()) {
+                    throw new IOException("Could not create Neovim's private clipboard directory");
                 }
                 copyAssetFile("neovim/clipboard.lua",
                         new File(clipboard, "provider.lua"));
@@ -581,9 +645,8 @@ public final class MainActivity extends Activity {
                     }
                     result = nativeStart(
                             executable.getAbsolutePath(),
-                            runtime.getAbsolutePath(),
-                            home.getAbsolutePath(),
-                            clipboard.getAbsolutePath());
+                            system.buildProcessEnvironment(
+                                    runtime.getAbsolutePath(), clipboard.getAbsolutePath()));
                 }
 
                 runOnUiThread(() -> {
@@ -593,6 +656,8 @@ public final class MainActivity extends Activity {
                     if ("Neovim process started".equals(result)) {
                         nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
+                        inputView.setShareSink(this::shareClipboard);
+                        inputView.setClipboardSink(this::copyTextToAndroidClipboard);
                         inputView.setUiSizeSink((columns, rows) -> {
                             boolean attached = nativeUiAttach(columns, rows);
                             if (attached) {
@@ -603,12 +668,14 @@ public final class MainActivity extends Activity {
                         });
                         inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
+                        inputView.sendCommand(
+                                "lua local info = vim.api.nvim_get_option_info2('mouse', { scope = 'global' }); if not info.was_set then vim.o.mouse = 'a' end");
                         if (pendingOpenPath != null) {
                             openPathInNeovim(pendingOpenPath);
                             pendingOpenPath = null;
                         }
                         startClipboardIntegration(clipboard);
-                        showSystemKeyboard();
+                        mainHandler.post(this::promptForSharedStorageAccess);
                     } else {
                         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
                     }
@@ -648,19 +715,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showSystemKeyboard() {
-        if (inputView == null) {
-            return;
-        }
-        inputView.post(() -> {
-            InputMethodManager manager = (InputMethodManager)
-                    getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (manager != null) {
-                manager.showSoftInput(inputView, InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-    }
-
     @Override
     public void onBackPressed() {
         if (nvimStarted && inputView != null) {
@@ -686,17 +740,54 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (nvimStarted && nvimUiAttached) {
             nativeUiFocus(hasFocus);
-            if (hasFocus) {
-                showSystemKeyboard();
-            }
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (nvimStarted) {
-            showSystemKeyboard();
+    private void promptForSharedStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Environment.isExternalStorageManager()
+                    || getPreferences(MODE_PRIVATE).getBoolean(
+                            "shared_storage_prompted", false)) {
+                return;
+            }
+
+            getPreferences(MODE_PRIVATE).edit()
+                    .putBoolean("shared_storage_prompted", true)
+                    .apply();
+            new AlertDialog.Builder(this)
+                    .setTitle("Enable shared storage browsing?")
+                    .setMessage(
+                            "To browse paths such as /sdcard/ directly in Neovim, Android "
+                            + "requires the optional All files access setting. This grants "
+                            + "Neovim read/write access to most shared-storage files. It "
+                            + "does not grant access to other apps' private data or "
+                            + "Android/data. You can keep using document sharing without it.")
+                    .setPositiveButton("Open settings", (dialog, which) -> {
+                        try {
+                            Intent settings = new Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(settings);
+                        } catch (Exception unavailable) {
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                            } catch (Exception ignored) {
+                                Toast.makeText(this,
+                                        "Open Settings > Apps > Neovim > All files access",
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("Not now", null)
+                    .show();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }, 4102);
         }
     }
 
