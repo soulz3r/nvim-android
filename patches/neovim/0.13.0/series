@@ -4,3 +4,4 @@
 0003-exclude-android-host-nlua
 0004-bundled-lua-for-luv
 0005-normalize-bundled-libuv
+0006-optional-treesitter-ftplugins
