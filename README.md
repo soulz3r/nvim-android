@@ -14,6 +14,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Sends tap, long-press drag, and swipe-wheel input through Neovim's `nvim_input_mouse()` API and enables Neovim mouse support by default.
 - Processes every argument tuple in batched redraw events and redraws completed frames at Neovim's `flush` boundary.
 - Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
+- Forwards Android window focus changes through Neovim's `nvim_ui_set_focus()` API.
 - Installs the bundled runtime into a staging directory, records its version, and avoids unpacking it again on every launch.
 - Requests the Android system keyboard on startup, focus regain and resume; maps the first Android Back press to Escape and a deliberate second press to app exit.
 - Builds, aligns, signs and verifies the APK, then starts a local HTTP download server.

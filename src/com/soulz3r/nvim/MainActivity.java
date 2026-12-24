@@ -35,6 +35,7 @@ public final class MainActivity extends Activity {
 
     private native String nativeStart(String executable, String runtime, String homeDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
+    private native void nativeUiFocus(boolean gained);
     private native boolean nativeInput(String input);
     private native boolean nativeMouse(String button, String action, String modifiers,
                                        int grid, int row, int column);
@@ -129,6 +130,7 @@ public final class MainActivity extends Activity {
                         inputView.setUiSizeSink(this::nativeUiAttach);
                         inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
+                        nativeUiFocus(hasWindowFocus());
                         showSystemKeyboard();
                     } else {
                         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
@@ -204,8 +206,11 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && nvimStarted) {
-            showSystemKeyboard();
+        if (nvimStarted) {
+            nativeUiFocus(hasFocus);
+            if (hasFocus) {
+                showSystemKeyboard();
+            }
         }
     }
 

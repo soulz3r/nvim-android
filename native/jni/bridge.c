@@ -764,6 +764,35 @@ Java_com_soulz3r_nvim_MainActivity_nativeMouse(
 }
 
 JNIEXPORT void JNICALL
+Java_com_soulz3r_nvim_MainActivity_nativeUiFocus(
+    JNIEnv *env, jobject activity, jboolean gained) {
+  (void)env;
+  (void)activity;
+
+  unsigned char message[128];
+  size_t p = 0;
+  message[p++] = 0x94;
+  message[p++] = 0x00;
+  message[p++] = 0xce;
+  size_t id_offset = p;
+  p += 4;
+  p += pack_string(message + p, "nvim_ui_set_focus", 17);
+  message[p++] = 0x91;
+  message[p++] = gained ? 0xc3 : 0xc2;
+
+  pthread_mutex_lock(&write_mutex);
+  uint32_t request_id = next_request_id++;
+  message[id_offset] = (unsigned char)(request_id >> 24);
+  message[id_offset + 1] = (unsigned char)(request_id >> 16);
+  message[id_offset + 2] = (unsigned char)(request_id >> 8);
+  message[id_offset + 3] = (unsigned char)request_id;
+  if (nvim_stdin >= 0 && ui_attached) {
+    (void)write_all(nvim_stdin, message, p);
+  }
+  pthread_mutex_unlock(&write_mutex);
+}
+
+JNIEXPORT void JNICALL
 Java_com_soulz3r_nvim_MainActivity_nativeStop(JNIEnv *env, jobject activity) {
   (void)env;
   (void)activity;
