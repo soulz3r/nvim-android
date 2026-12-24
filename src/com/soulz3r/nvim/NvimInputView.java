@@ -1671,7 +1671,8 @@ public final class NvimInputView extends View {
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, "Copy").setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, "Paste").setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_SELECT_ALL, Menu.NONE, "Select all")
-                        .setShowAsAction(show);
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS
+                                | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, "More")
                         .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
                 return true;
@@ -2011,6 +2012,7 @@ public final class NvimInputView extends View {
         commandBlockSelectionFocusLine = -1;
         commandBlockSelectionFocusColumn = 0;
         messageHandleDragging = 0;
+        invalidate();
     }
 
     private float[] commandBlockHandlePosition(boolean startHandle) {
@@ -2052,13 +2054,14 @@ public final class NvimInputView extends View {
                 20f * getResources().getDisplayMetrics().density);
         float[] start = commandBlockHandlePosition(true);
         float[] end = commandBlockHandlePosition(false);
-        if (start != null && Math.hypot(x - start[0], y - start[1]) <= radius) {
-            return 1;
+        float startDistance = start == null
+                ? Float.MAX_VALUE : (float) Math.hypot(x - start[0], y - start[1]);
+        float endDistance = end == null
+                ? Float.MAX_VALUE : (float) Math.hypot(x - end[0], y - end[1]);
+        if (startDistance > radius && endDistance > radius) {
+            return 0;
         }
-        if (end != null && Math.hypot(x - end[0], y - end[1]) <= radius) {
-            return 2;
-        }
-        return 0;
+        return startDistance <= endDistance ? 1 : 2;
     }
 
     private void drawCommandBlockSelection(Canvas canvas, int lineIndex,
