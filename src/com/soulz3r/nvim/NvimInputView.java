@@ -3,6 +3,7 @@ package com.soulz3r.nvim;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -97,8 +98,15 @@ public final class NvimInputView extends View {
         boolean italic;
         boolean underline;
         boolean undercurl;
+        boolean underdouble;
+        boolean underdotted;
+        boolean underdashed;
         boolean strikethrough;
+        boolean overline;
+        boolean dim;
+        boolean conceal;
         boolean reverse;
+        int blend;
     }
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -899,8 +907,15 @@ public final class NvimInputView extends View {
         style.italic = asBoolean(map.get("italic"));
         style.underline = asBoolean(map.get("underline"));
         style.undercurl = asBoolean(map.get("undercurl"));
+        style.underdouble = asBoolean(map.get("underdouble"));
+        style.underdotted = asBoolean(map.get("underdotted"));
+        style.underdashed = asBoolean(map.get("underdashed"));
         style.strikethrough = asBoolean(map.get("strikethrough"));
+        style.overline = asBoolean(map.get("overline"));
+        style.dim = asBoolean(map.get("dim"));
+        style.conceal = asBoolean(map.get("conceal"));
         style.reverse = asBoolean(map.get("reverse"));
+        style.blend = Math.max(0, Math.min(100, asInt(map.get("blend"), 0)));
         highlights.put(id, style);
     }
 
@@ -1123,19 +1138,39 @@ public final class NvimInputView extends View {
                 float left = (originColumn + column) * cellWidth;
                 if (opaqueBackground || background != defaultBackground) {
                     fillPaint.setColor(background);
+                    int blend = style == null ? 0 : style.blend;
+                    fillPaint.setAlpha(255 - (blend * 255 / 100));
                     canvas.drawRect(left, top, left + cellWidth,
                             top + cellHeight, fillPaint);
+                    fillPaint.setAlpha(255);
                 }
                 textPaint.setColor(foreground);
+                textPaint.setAlpha(style != null && style.dim ? 128 : 255);
                 textPaint.setFakeBoldText(style != null && style.bold);
                 textPaint.setTextSkewX(style != null && style.italic ? -0.22f : 0f);
-                if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+                if ((style == null || !style.conceal)
+                        && cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
                     canvas.drawText(cell.text, left, baseline, textPaint);
                 }
-                if (style != null && (style.underline || style.undercurl)) {
+                textPaint.setAlpha(255);
+                if (style != null && (style.underline || style.undercurl
+                        || style.underdouble || style.underdotted || style.underdashed)) {
                     linePaint.setColor(style.special);
                     float y = top + cellHeight - 1f;
+                    if (style.underdotted) {
+                        linePaint.setPathEffect(new DashPathEffect(new float[]{1f, 2f}, 0f));
+                    } else if (style.underdashed) {
+                        linePaint.setPathEffect(new DashPathEffect(new float[]{4f, 2f}, 0f));
+                    }
                     canvas.drawLine(left, y, left + cellWidth, y, linePaint);
+                    linePaint.setPathEffect(null);
+                    if (style.underdouble) {
+                        canvas.drawLine(left, y - 2f, left + cellWidth, y - 2f, linePaint);
+                    }
+                }
+                if (style != null && style.overline) {
+                    linePaint.setColor(foreground);
+                    canvas.drawLine(left, top + 1f, left + cellWidth, top + 1f, linePaint);
                 }
                 if (style != null && style.strikethrough) {
                     linePaint.setColor(foreground);
