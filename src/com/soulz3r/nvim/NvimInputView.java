@@ -536,12 +536,12 @@ public final class NvimInputView extends View {
                 }
 
                 float left = column * cellWidth;
-                // A blank-text cell is the second half of a double-width glyph.
-                // Do not paint over the glyph drawn by the cell to its left.
-                if (background != defaultBackground && !cell.text.isEmpty()) {
+                // Wide-glyph continuation cells have no text, but their
+                // highlight background still covers the second cell.
+                if (background != defaultBackground) {
                     fillPaint.setColor(background);
-                    canvas.drawRect(left, top, left + cellWidth + 0.5f,
-                            top + cellHeight + 0.5f, fillPaint);
+                    canvas.drawRect(left, top, left + cellWidth,
+                            top + cellHeight, fillPaint);
                 }
                 textPaint.setColor(foreground);
                 textPaint.setFakeBoldText(style != null && style.bold);

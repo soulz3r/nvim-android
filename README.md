@@ -24,6 +24,18 @@ This is a real embedded Neovim UI, not a terminal emulator and not a screenshot 
 
 The current renderer supports Neovim's single global grid, 24-bit colors, basic text attributes, tap-to-position, long-press drag selection, and vertical swipe scrolling. It respects redraw ordering and waits for `flush` before presenting a completed frame. Multigrid windows, floating windows, full cursor-shape and blink behavior, external command-line and popup-menu UI, clipboard integration, and Android document-picker integration remain unimplemented. The app stores Neovim's configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
 
+## Termux runtime direction
+
+The planned Unix environment is based on the Termux package ecosystem, not the Termux terminal application. The app will own its Android UI and Neovim process while a separate runtime layer provides a private Unix prefix, bootstrap installation, and package management.
+
+See [Termux runtime architecture](docs/termux-runtime.md) for the integration constraints and implementation plan. The Termux package source can be fetched separately with:
+
+```sh
+./scripts/fetch-termux-packages.sh
+```
+
+This fetches a pinned upstream source checkout for inspection. It is not yet part of the APK build and does not imply that Termux packages can already be installed or executed. The custom-prefix bootstrap, package repository, and Android execution environment still need to be implemented and validated.
+
 ## Host requirements
 
 The build is intended for FreeBSD with 64-bit Linuxulator enabled. The Android NDK Linux host tools must execute through Linuxulator. No VM, Android Studio, Gradle, or Linux desktop environment is used.

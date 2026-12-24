@@ -229,12 +229,27 @@ public final class MainActivity extends Activity {
         File backup = new File(appRoot, "runtime.previous");
 
         if (backup.exists()) {
-            if (!runtime.exists()) {
+            boolean committedRuntime = runtime.isDirectory() && marker.isFile();
+            if (committedRuntime) {
+                try {
+                    committedRuntime = RUNTIME_VERSION.equals(readRuntimeVersion(marker));
+                } catch (IOException unreadableMarker) {
+                    committedRuntime = false;
+                }
+            }
+
+            if (committedRuntime) {
+                deleteRecursively(backup);
+            } else {
+                // A crash may have happened after the staged runtime replaced
+                // the old directory but before its version marker was committed.
+                // In that case the backup is the last known-good runtime.
+                if (runtime.exists()) {
+                    deleteRecursively(runtime);
+                }
                 if (!backup.renameTo(runtime)) {
                     throw new IOException("Could not recover the previous Neovim runtime");
                 }
-            } else {
-                deleteRecursively(backup);
             }
         }
 
