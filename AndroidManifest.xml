@@ -17,8 +17,8 @@
 
     <application
         android:label="Neovim"
-        android:icon="@drawable/neovim_mark"
-        android:roundIcon="@drawable/neovim_mark"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:hasCode="true"
