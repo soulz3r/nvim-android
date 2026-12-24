@@ -177,6 +177,10 @@ public final class MainActivity extends Activity {
             // Some document providers grant access only for the current activity.
         }
 
+        new Thread(() -> importDocument(uri), "document-import").start();
+    }
+
+    private void importDocument(Uri uri) {
         try {
             File directory = new File(getFilesDir(), "documents");
             if (!directory.isDirectory() && !directory.mkdirs()) {
@@ -202,21 +206,30 @@ public final class MainActivity extends Activity {
                 output.flush();
             }
 
-            currentDocumentUri = uri;
-            currentDocumentFile = localFile;
-            getPreferences(MODE_PRIVATE).edit()
-                    .putString("document_uri", uri.toString())
-                    .putString("document_path", localFile.getAbsolutePath())
-                    .apply();
-            watchDocumentFile();
-            if (nvimStarted) {
-                openPathInNeovim(localFile.getAbsolutePath());
-            } else {
-                pendingOpenPath = localFile.getAbsolutePath();
-            }
+            runOnUiThread(() -> {
+                if (destroyed) {
+                    return;
+                }
+                currentDocumentUri = uri;
+                currentDocumentFile = localFile;
+                getPreferences(MODE_PRIVATE).edit()
+                        .putString("document_uri", uri.toString())
+                        .putString("document_path", localFile.getAbsolutePath())
+                        .apply();
+                watchDocumentFile();
+                if (nvimStarted) {
+                    openPathInNeovim(localFile.getAbsolutePath());
+                } else {
+                    pendingOpenPath = localFile.getAbsolutePath();
+                }
+            });
         } catch (Exception error) {
-            Toast.makeText(this, "Could not open document: " + error.getMessage(),
-                    Toast.LENGTH_LONG).show();
+            runOnUiThread(() -> {
+                if (!destroyed) {
+                    Toast.makeText(this, "Could not open document: " + error.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
         }
     }
 
@@ -323,26 +336,32 @@ public final class MainActivity extends Activity {
     }
 
     private void syncDocumentToUri() {
-        if (currentDocumentUri == null || currentDocumentFile == null
-                || !currentDocumentFile.isFile()) {
+        Uri uri = currentDocumentUri;
+        File file = currentDocumentFile;
+        if (destroyed || uri == null || file == null || !file.isFile()) {
             return;
         }
-        try (InputStream input = new FileInputStream(currentDocumentFile);
-             OutputStream output = getContentResolver().openOutputStream(
-                     currentDocumentUri, "wt")) {
-            if (output == null) {
-                throw new IOException("Document provider returned no output stream");
+        new Thread(() -> {
+            try (InputStream input = new FileInputStream(file);
+                 OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                if (output == null) {
+                    throw new IOException("Document provider returned no output stream");
+                }
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (!destroyed) {
+                        Toast.makeText(this, "Could not save document: " + error.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
             }
-            byte[] buffer = new byte[16384];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
-            }
-            output.flush();
-        } catch (Exception error) {
-            Toast.makeText(this, "Could not save document: " + error.getMessage(),
-                    Toast.LENGTH_LONG).show();
-        }
+        }, "document-saveback").start();
     }
 
     private void addKeyButton(LinearLayout parent, String label, String key) {
