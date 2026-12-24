@@ -8,10 +8,14 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.widget.PopupMenu;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -137,6 +141,8 @@ public final class NvimInputView extends View {
     private boolean touchPressed;
     private boolean touchScrolling;
     private boolean touchMousePressed;
+    private boolean longPressTriggered;
+    private boolean longPressMoved;
     private boolean mouseEnabled = true;
     private float touchStartX;
     private float touchStartY;
@@ -144,6 +150,7 @@ public final class NvimInputView extends View {
         if (touchPressed && !touchScrolling && !touchMousePressed) {
             sendMouse("press", touchStartX, touchStartY);
             touchMousePressed = true;
+            longPressTriggered = true;
         }
     };
     private float touchLastY;
@@ -1574,6 +1581,34 @@ public final class NvimInputView extends View {
         return inputSink != null && !value.isEmpty() && inputSink.send(value);
     }
 
+    private void showTouchContextMenu(float x, float y) {
+        PopupMenu menu = new PopupMenu(getContext(), this);
+        menu.setGravity(Gravity.TOP | Gravity.START);
+        menu.setHorizontalOffset(Math.max(0, (int) x));
+        menu.setVerticalOffset(Math.max(0, (int) y));
+
+        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Copy");
+        menu.getMenu().add(Menu.NONE, 2, Menu.NONE, "Cut");
+        menu.getMenu().add(Menu.NONE, 3, Menu.NONE, "Paste");
+        menu.getMenu().add(Menu.NONE, 4, Menu.NONE, "Select all");
+
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    return send("\\"+y");
+                case 2:
+                    return send("\\"+d");
+                case 3:
+                    return send("\\"+p");
+                case 4:
+                    return send("<Esc>ggVG");
+                default:
+                    return false;
+            }
+        });
+        menu.show();
+    }
+
     private boolean handleHardwareKey(KeyEvent event) {
         if (event.getAction() != KeyEvent.ACTION_DOWN) {
             return true;
@@ -1665,6 +1700,8 @@ public final class NvimInputView extends View {
                 touchPressed = true;
                 touchScrolling = false;
                 touchMousePressed = false;
+                longPressTriggered = false;
+                longPressMoved = false;
                 touchStartX = event.getX();
                 touchStartY = event.getY();
                 touchLastY = touchStartY;
@@ -1692,6 +1729,11 @@ public final class NvimInputView extends View {
                         }
                     }
 
+                    if (longPressTriggered
+                            && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
+                        longPressMoved = true;
+                    }
+
                     if (touchScrolling) {
                         touchScrollRemainder += delta;
                         float threshold = Math.max(12f, cellHeight);
@@ -1709,15 +1751,24 @@ public final class NvimInputView extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPressRunnable);
+                boolean openContextMenu = touchPressed && longPressTriggered;
                 if (touchPressed && !touchScrolling) {
                     if (!touchMousePressed) {
                         sendMouse("press", event.getX(), event.getY());
                     }
                     sendMouse("release", event.getX(), event.getY());
                 }
+                if (openContextMenu) {
+                    if (!longPressMoved) {
+                        send("viw");
+                    }
+                    showTouchContextMenu(touchStartX, touchStartY);
+                }
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                longPressTriggered = false;
+                longPressMoved = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (manager != null) {
@@ -1733,6 +1784,8 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                longPressTriggered = false;
+                longPressMoved = false;
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
                 removeCallbacks(longPressRunnable);
@@ -1742,6 +1795,8 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                longPressTriggered = false;
+                longPressMoved = false;
                 return true;
             default:
                 return true;
