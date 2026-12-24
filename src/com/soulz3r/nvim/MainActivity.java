@@ -28,6 +28,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -923,7 +924,10 @@ public final class MainActivity extends Activity {
 
     private void copyAssetTree(String assetPath, File destination) throws IOException {
         String[] children = getAssets().list(assetPath);
-        if (children == null || children.length == 0) {
+        if (children == null) {
+            throw new IOException("Could not list bundled asset " + assetPath);
+        }
+        if (children.length == 0) {
             File parent = destination.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs()) {
                 throw new IOException("Could not create " + parent);
@@ -934,6 +938,13 @@ public final class MainActivity extends Activity {
                 int count;
                 while ((count = input.read(buffer)) != -1) {
                     output.write(buffer, 0, count);
+                }
+                output.flush();
+                output.getFD().sync();
+            } catch (FileNotFoundException emptyDirectory) {
+                if (!destination.exists() && !destination.mkdirs()) {
+                    throw new IOException("Could not create empty runtime directory "
+                            + destination, emptyDirectory);
                 }
             }
             return;
