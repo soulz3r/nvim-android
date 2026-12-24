@@ -182,36 +182,27 @@ public final class NvimInputView extends View {
     private int commandBlockSelectionFocusLine = -1;
     private int commandBlockSelectionFocusColumn;
     private int messageHandleDragging;
-    private boolean touchPressed;
-    private boolean touchScrolling;
-    private boolean touchMousePressed;
-    private boolean touchCommandBlock;
+    private final TouchGestureController touchGesture = new TouchGestureController();
     private boolean selectionContextIsCommandBlock;
-    private boolean longPressTriggered;
-    private boolean longPressMoved;
     private boolean mouseEnabled = true;
     private float touchStartX;
     private float touchStartY;
     private final Runnable longPressRunnable = () -> {
-        if (touchPressed && !touchScrolling && !touchMousePressed) {
-            touchCommandBlock = isCommandBlockAt(touchStartY);
-            if (touchCommandBlock) {
+        if (touchGesture.state() == TouchGestureController.State.PENDING) {
+            boolean output = isCommandBlockAt(touchStartY);
+            if (!touchGesture.beginLongPress(output)) {
+                return;
+            }
+            selectionContextIsCommandBlock = output;
+            if (output) {
                 selectCommandBlockWordAt(touchStartX, touchStartY);
             } else {
                 sendMouse("press", touchStartX, touchStartY);
-                touchMousePressed = true;
-            }
-            longPressTriggered = true;
-            selectionContextIsCommandBlock = touchCommandBlock;
-            if (!touchCommandBlock) {
                 send("viw");
             }
             /*
-             * Do not start Android ActionMode while the pointer is still down.
-             * Starting contextual action mode can cancel/intercept the active
-             * gesture on some Android versions, which stops our command-block
-             * drag selection and can send the user back to the editor. Keep
-             * ownership of the gesture until ACTION_UP, then show the toolbar.
+             * Keep the active pointer gesture until ACTION_UP. Starting
+             * ActionMode while the finger is down can cancel touch delivery.
              */
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
@@ -2305,9 +2296,10 @@ public final class NvimInputView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (messageHandleDragging != 0) {
-            if (event.getActionMasked() == MotionEvent.ACTION_MOVE
-                    || event.getActionMasked() == MotionEvent.ACTION_UP) {
+        int action = event.getActionMasked();
+
+        if (touchGesture.state() == TouchGestureController.State.HANDLE_DRAG) {
+            if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
                 int[] position = commandBlockPositionAt(event.getX(), event.getY());
                 boolean anchorIsStart = compareCommandBlockPosition(
                         commandBlockSelectionAnchorLine, commandBlockSelectionAnchorColumn,
@@ -2321,25 +2313,31 @@ public final class NvimInputView extends View {
                     commandBlockSelectionFocusColumn = position[1];
                 }
                 invalidate();
-                if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                if (action == MotionEvent.ACTION_UP) {
                     messageHandleDragging = 0;
+                    touchGesture.finish();
+                    performClick();
                 }
                 return true;
             }
-            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
                 messageHandleDragging = 0;
+                touchGesture.cancel();
                 invalidate();
                 return true;
             }
+            return true;
         }
 
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
                 int selectionHandle = hitTestCommandBlockSelectionHandle(
                         event.getX(), event.getY());
                 if (selectionHandle != 0) {
-                    messageHandleDragging = selectionHandle;
-                    removeCallbacks(longPressRunnable);
+                    if (touchGesture.beginHandleDrag()) {
+                        messageHandleDragging = selectionHandle;
+                        removeCallbacks(longPressRunnable);
+                    }
                     return true;
                 }
                 if (commandBlockSelectionActive) {
@@ -2350,102 +2348,92 @@ public final class NvimInputView extends View {
                     return true;
                 }
                 requestFocus();
-                touchPressed = true;
-                touchScrolling = false;
-                touchMousePressed = false;
-                touchCommandBlock = false;
+                if (!touchGesture.begin()) {
+                    return true;
+                }
                 selectionContextIsCommandBlock = false;
-                longPressTriggered = false;
-                longPressMoved = false;
                 touchStartX = event.getX();
                 touchStartY = event.getY();
                 touchLastY = touchStartY;
                 touchScrollRemainder = 0f;
                 postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout());
                 return true;
-            case MotionEvent.ACTION_MOVE:
-                if (touchPressed) {
-                    float x = event.getX();
-                    float y = event.getY();
-                    float delta = y - touchLastY;
-                    float dx = x - touchStartX;
-                    float dy = y - touchStartY;
-                    float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (!touchGesture.isActive()) {
+                    return true;
+                }
+                float x = event.getX();
+                float y = event.getY();
+                float deltaY = y - touchLastY;
+                float dx = x - touchStartX;
+                float dy = y - touchStartY;
+                float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                TouchGestureController.State previous = touchGesture.state();
+                TouchGestureController.State state = touchGesture.move(dx, dy, slop);
 
-                    if (!touchCommandBlock && !touchScrolling && !touchMousePressed
-                            && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
-                        removeCallbacks(longPressRunnable);
-                        if (Math.abs(dy) >= Math.abs(dx)) {
-                            touchScrolling = true;
-                            touchScrollRemainder = 0f;
-                        } else {
-                            sendMouse("press", touchStartX, touchStartY);
-                            touchMousePressed = true;
-                        }
+                if (state != previous && state != TouchGestureController.State.PENDING) {
+                    removeCallbacks(longPressRunnable);
+                    if (state == TouchGestureController.State.EDITOR_MOUSE) {
+                        sendMouse("press", touchStartX, touchStartY);
                     }
+                }
 
-                    if (longPressTriggered
-                            && Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
-                        longPressMoved = true;
+                if (state == TouchGestureController.State.OUTPUT_SELECT) {
+                    if (touchGesture.hasMoved()) {
+                        updateCommandBlockSelectionFocus(x, y);
                     }
-
-                    if (touchCommandBlock && longPressTriggered) {
-                        if (Math.max(Math.abs(dx), Math.abs(dy)) > slop) {
-                            longPressMoved = true;
-                            updateCommandBlockSelectionFocus(x, y);
-                        }
-                        touchLastY = y;
-                        return true;
+                } else if (state == TouchGestureController.State.SCROLLING) {
+                    touchScrollRemainder += deltaY;
+                    float threshold = Math.max(12f, cellHeight);
+                    while (Math.abs(touchScrollRemainder) >= threshold) {
+                        String direction = touchScrollRemainder < 0f ? "down" : "up";
+                        sendMouseWheel(direction, x, y);
+                        touchScrollRemainder += touchScrollRemainder < 0f
+                                ? threshold : -threshold;
                     }
-
-                    if (touchScrolling) {
-                        touchScrollRemainder += delta;
-                        float threshold = Math.max(12f, cellHeight);
-                        while (Math.abs(touchScrollRemainder) >= threshold) {
-                            String direction = touchScrollRemainder < 0f ? "down" : "up";
-                            sendMouseWheel(direction, x, y);
-                            touchScrollRemainder += touchScrollRemainder < 0f
-                                    ? threshold : -threshold;
-                        }
-                    } else if (touchMousePressed) {
+                } else if (state == TouchGestureController.State.EDITOR_MOUSE
+                        || state == TouchGestureController.State.EDITOR_SELECT) {
+                    if (state == TouchGestureController.State.EDITOR_MOUSE
+                            || touchGesture.hasMoved()) {
                         sendMouse("drag", x, y);
                     }
-                    touchLastY = y;
                 }
+                touchLastY = y;
                 return true;
-            case MotionEvent.ACTION_UP:
+            }
+            case MotionEvent.ACTION_UP: {
                 removeCallbacks(longPressRunnable);
-                boolean openContextMenu = touchPressed && longPressTriggered;
-                boolean showKeyboard = !openContextMenu && !touchScrolling;
-                if (touchCommandBlock && longPressTriggered && longPressMoved) {
+                TouchGestureController.State state = touchGesture.state();
+                boolean contextMenu = state == TouchGestureController.State.EDITOR_SELECT
+                        || state == TouchGestureController.State.OUTPUT_SELECT;
+                boolean showKeyboard = state == TouchGestureController.State.PENDING
+                        || state == TouchGestureController.State.EDITOR_MOUSE;
+                boolean moved = touchGesture.hasMoved();
+
+                if (state == TouchGestureController.State.OUTPUT_SELECT && moved) {
                     updateCommandBlockSelectionFocus(event.getX(), event.getY());
-                }
-                if (touchPressed && !touchScrolling && !touchCommandBlock) {
-                    if (longPressTriggered && longPressMoved) {
-                        // ACTION_UP can carry a newer position than the last
-                        // ACTION_MOVE. Deliver it before release so Neovim's
-                        // mouse selection ends exactly where the finger lifts.
+                } else if (state == TouchGestureController.State.EDITOR_MOUSE
+                        || state == TouchGestureController.State.EDITOR_SELECT) {
+                    if (state == TouchGestureController.State.EDITOR_SELECT && moved) {
                         sendMouse("drag", event.getX(), event.getY());
-                    } else if (!touchMousePressed) {
+                    } else if (state == TouchGestureController.State.PENDING) {
                         sendMouse("press", event.getX(), event.getY());
                     }
-                    if (touchMousePressed || !longPressTriggered) {
-                        sendMouse("release", event.getX(), event.getY());
-                    }
+                    sendMouse("release", event.getX(), event.getY());
+                } else if (state == TouchGestureController.State.PENDING) {
+                    sendMouse("press", event.getX(), event.getY());
+                    sendMouse("release", event.getX(), event.getY());
                 }
-                if (openContextMenu) {
-                    selectionContextIsCommandBlock = touchCommandBlock;
-                    if (!longPressMoved && !touchCommandBlock) {
-                        send("viw");
-                    }
+
+                if (contextMenu) {
+                    selectionContextIsCommandBlock =
+                            state == TouchGestureController.State.OUTPUT_SELECT;
                     showTouchContextMenu(event.getX(), event.getY());
                 }
-                touchPressed = false;
-                touchScrolling = false;
-                touchMousePressed = false;
-                touchCommandBlock = false;
-                longPressTriggered = false;
-                longPressMoved = false;
+
+                touchGesture.finish();
+                messageHandleDragging = 0;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (manager != null && showKeyboard) {
@@ -2453,30 +2441,19 @@ public final class NvimInputView extends View {
                 }
                 performClick();
                 return true;
+            }
             case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_POINTER_DOWN: {
                 removeCallbacks(longPressRunnable);
-                if (touchPressed && touchMousePressed) {
+                TouchGestureController.State state = touchGesture.state();
+                if (state == TouchGestureController.State.EDITOR_MOUSE
+                        || state == TouchGestureController.State.EDITOR_SELECT) {
                     sendMouse("release", event.getX(), event.getY());
                 }
-                touchPressed = false;
-                touchScrolling = false;
-                touchMousePressed = false;
-                touchCommandBlock = false;
-                longPressTriggered = false;
-                longPressMoved = false;
+                touchGesture.cancel();
+                messageHandleDragging = 0;
                 return true;
-            case MotionEvent.ACTION_POINTER_DOWN:
-                removeCallbacks(longPressRunnable);
-                if (touchPressed && touchMousePressed) {
-                    sendMouse("release", event.getX(), event.getY());
-                }
-                touchPressed = false;
-                touchScrolling = false;
-                touchMousePressed = false;
-                touchCommandBlock = false;
-                longPressTriggered = false;
-                longPressMoved = false;
-                return true;
+            }
             default:
                 return true;
         }
