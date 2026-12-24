@@ -405,13 +405,25 @@ public final class NvimInputView extends View {
 
     private void sendMouseAt(String button, String action, float x, float y) {
         if (!mouseEnabled || mouseSink == null || cellWidth <= 0f || cellHeight <= 0f
-                || x < 0f || y < 0f || x >= getWidth() || y >= getHeight()) {
+                || getWidth() <= 0 || getHeight() <= 0) {
             return;
         }
 
+        // A release must always reach Neovim after a drag, even if Android
+        // reports ACTION_UP outside the view bounds. Clamp it to the nearest
+        // valid grid cell so a mouse button cannot remain stuck as pressed.
+        boolean release = "release".equals(action);
+        if (!release && (x < 0f || y < 0f || x >= getWidth() || y >= getHeight())) {
+            return;
+        }
+        x = Math.max(0f, Math.min(x, getWidth() - 1f));
+        y = Math.max(0f, Math.min(y, getHeight() - 1f));
+
         int column = (int) (x / cellWidth);
         int row = (int) (y / cellHeight);
-        if (column < 0 || row < 0 || column >= gridColumns || row >= gridRows) {
+        column = Math.max(0, Math.min(column, gridColumns - 1));
+        row = Math.max(0, Math.min(row, gridRows - 1));
+        if (gridColumns <= 0 || gridRows <= 0) {
             return;
         }
 
