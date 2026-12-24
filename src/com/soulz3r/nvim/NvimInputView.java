@@ -16,6 +16,7 @@ import android.view.inputmethod.InputMethodManager;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,7 @@ public final class NvimInputView extends View {
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
     private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_CONTAINER_ITEMS = 100000;
+    private static final int MAX_GRID_CELLS = 262144;
 
     private static final class Cell {
         final String text;
@@ -55,6 +57,8 @@ public final class NvimInputView extends View {
             this.highlight = highlight;
         }
     }
+
+    private static final Cell BLANK_CELL = new Cell(" ", 0);
 
     private static final class Highlight {
         int foreground = DEFAULT_FG;
@@ -129,7 +133,12 @@ public final class NvimInputView extends View {
 
     public void setUiSizeSink(UiSizeSink sink) {
         uiSizeSink = sink;
-        sendCurrentSize();
+        if (sink == null) {
+            lastSentColumns = 0;
+            lastSentRows = 0;
+        } else {
+            sendCurrentSize();
+        }
     }
 
     public void setMouseSink(MouseSink sink) {
@@ -137,7 +146,8 @@ public final class NvimInputView extends View {
     }
 
     private void sendMouse(String action, float x, float y) {
-        if (mouseSink == null) {
+        if (mouseSink == null || gridColumns < 1 || gridRows < 1
+                || cellWidth <= 0f || cellHeight <= 0f) {
             return;
         }
         int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
@@ -230,14 +240,29 @@ public final class NvimInputView extends View {
         if (!(value instanceof List)) {
             return;
         }
+
         List<?> event = (List<?>) value;
-        if (event.size() < 2 || !(event.get(0) instanceof String)
-                || !(event.get(1) instanceof List)) {
+        if (event.isEmpty() || !(event.get(0) instanceof String)) {
             return;
         }
-        String name = (String) event.get(0);
-        List<?> args = (List<?>) event.get(1);
 
+        String name = (String) event.get(0);
+        if ("flush".equals(name)) {
+            invalidate();
+            return;
+        }
+
+        // A redraw event can carry more than one argument set. For example,
+        // Neovim batches several grid_line or hl_attr_define updates together.
+        for (int index = 1; index < event.size(); index++) {
+            Object argumentSet = event.get(index);
+            if (argumentSet instanceof List) {
+                handleRedrawArguments(name, (List<?>) argumentSet);
+            }
+        }
+    }
+
+    private void handleRedrawArguments(String name, List<?> args) {
         switch (name) {
             case "grid_resize":
                 if (args.size() >= 3) {
@@ -278,7 +303,7 @@ public final class NvimInputView extends View {
                 }
                 break;
             case "hl_attr_define":
-                if (args.size() >= 3) {
+                if (args.size() >= 2) {
                     defineHighlight(asInt(args.get(0), 0), args.get(1));
                 }
                 break;
@@ -287,8 +312,17 @@ public final class NvimInputView extends View {
                     currentMode = (String) args.get(0);
                 }
                 break;
-            case "flush":
-                invalidate();
+            case "grid_destroy":
+                if (!args.isEmpty()) {
+                    int grid = asInt(args.get(0), -1);
+                    grids.remove(grid);
+                    if (grid == 1) {
+                        gridColumns = 0;
+                        gridRows = 0;
+                        cursorColumn = 0;
+                        cursorRow = 0;
+                    }
+                }
                 break;
             default:
                 break;
@@ -296,15 +330,14 @@ public final class NvimInputView extends View {
     }
 
     private void resizeGrid(int grid, int columns, int rows) {
-        if (columns < 1 || rows < 1 || columns > 1000 || rows > 1000) {
+        if (columns < 1 || rows < 1 || columns > 1000 || rows > 1000
+                || (long) columns * rows > MAX_GRID_CELLS) {
             return;
         }
         Cell[][] old = grids.get(grid);
         Cell[][] next = new Cell[rows][columns];
         for (int row = 0; row < rows; row++) {
-            for (int column = 0; column < columns; column++) {
-                next[row][column] = new Cell(" ", 0);
-            }
+            Arrays.fill(next[row], BLANK_CELL);
         }
         if (old != null) {
             int copyRows = Math.min(old.length, rows);
@@ -328,9 +361,7 @@ public final class NvimInputView extends View {
             return;
         }
         for (int row = 0; row < cells.length; row++) {
-            for (int column = 0; column < cells[row].length; column++) {
-                cells[row][column] = new Cell(" ", 0);
-            }
+            Arrays.fill(cells[row], BLANK_CELL);
         }
     }
 
@@ -387,7 +418,7 @@ public final class NvimInputView extends View {
                         && sourceColumn >= left && sourceColumn < right) {
                     cells[row][column] = before[sourceRow - top][sourceColumn - left];
                 } else {
-                    cells[row][column] = new Cell(" ", 0);
+                    cells[row][column] = BLANK_CELL;
                 }
             }
         }
