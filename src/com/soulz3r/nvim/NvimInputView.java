@@ -72,11 +72,9 @@ public final class NvimInputView extends View {
     private static final class GridPosition {
         int row;
         int column;
-        int zIndex;
         int compIndex;
         boolean floating;
         boolean visible = true;
-        boolean mouseEnabled = true;
     }
 
     private static final class CursorStyle {
@@ -402,7 +400,6 @@ public final class NvimInputView extends View {
             cursorBusy = true;
             removeCallbacks(cursorBlinkRunnable);
             cursorVisible = true;
-            invalidate();
             return;
         }
         if ("busy_stop".equals(name)) {
@@ -414,12 +411,10 @@ public final class NvimInputView extends View {
             popupVisible = false;
             popupItems.clear();
             popupSelected = -1;
-            invalidate();
             return;
         }
         if ("cmdline_block_hide".equals(name)) {
             commandBlockLines.clear();
-            invalidate();
             return;
         }
         if ("mouse_on".equals(name)) {
@@ -603,7 +598,6 @@ public final class NvimInputView extends View {
                     position.column = asInt(args.get(3), 0);
                     position.floating = false;
                     position.visible = true;
-                    position.mouseEnabled = true;
                 }
                 break;
             case "win_float_pos":
@@ -611,8 +605,6 @@ public final class NvimInputView extends View {
                     int grid = asInt(args.get(0), -1);
                     GridPosition position = gridPositions.computeIfAbsent(
                             grid, ignored -> new GridPosition());
-                    position.mouseEnabled = asBoolean(args.get(6));
-                    position.zIndex = asInt(args.get(7), 0);
                     position.compIndex = asInt(args.get(8), 0);
                     position.row = asInt(args.get(9), 0);
                     position.column = asInt(args.get(10), 0);
@@ -627,7 +619,6 @@ public final class NvimInputView extends View {
                             grid, ignored -> new GridPosition());
                     position.row = asInt(args.get(1), 0);
                     position.column = 0;
-                    position.zIndex = asInt(args.get(4), 200);
                     position.compIndex = asInt(args.get(5), 0);
                     position.floating = true;
                     position.visible = true;
@@ -712,8 +703,10 @@ public final class NvimInputView extends View {
         if (grid == 1) {
             gridColumns = columns;
             gridRows = rows;
-            cursorColumn = Math.min(cursorColumn, columns - 1);
-            cursorRow = Math.min(cursorRow, rows - 1);
+        }
+        if (grid == cursorGrid) {
+            cursorColumn = Math.max(0, Math.min(cursorColumn, columns - 1));
+            cursorRow = Math.max(0, Math.min(cursorRow, rows - 1));
         }
     }
 
@@ -856,7 +849,6 @@ public final class NvimInputView extends View {
                 && style.blinkOn > 0 && style.blinkOff > 0) {
             postDelayed(cursorBlinkRunnable, style.blinkWait);
         }
-        invalidate();
     }
 
     private void defineHighlight(int id, Object value) {
@@ -1233,29 +1225,22 @@ public final class NvimInputView extends View {
         }
 
         Cell[][] cursorCells = grids.get(cursorGrid);
-        GridPosition position = cursorGrid == 1 ? null : gridPositions.get(cursorGrid);
-        int drawGrid = cursorGrid;
-        if (cursorCells == null || cursorRow < 0 || cursorRow >= cursorCells.length
-                || cursorColumn < 0 || cursorColumn >= cursorCells[cursorRow].length
-                || (cursorGrid != 1 && (position == null || !position.visible))) {
-            // A transient grid-position update must not make the editor cursor
-            // disappear. Fall back to the global grid until the next redraw.
-            drawGrid = 1;
-            cursorCells = grids.get(1);
-            position = null;
-        }
         if (cursorCells == null || cursorCells.length == 0) {
             return;
         }
 
-        int row = Math.max(0, Math.min(cursorCells.length - 1, cursorRow));
-        int column = Math.max(0, Math.min(cursorCells[row].length - 1, cursorColumn));
-        if (cursorCells[row].length == 0) {
+        GridPosition position = cursorGrid == 1 ? null : gridPositions.get(cursorGrid);
+        if (cursorGrid != 1 && (position == null || !position.visible)) {
             return;
         }
 
-        int originRow = drawGrid == 1 || position == null ? 0 : position.row;
-        int originColumn = drawGrid == 1 || position == null ? 0 : position.column;
+        int row = Math.max(0, Math.min(cursorCells.length - 1, cursorRow));
+        if (cursorCells[row].length == 0) {
+            return;
+        }
+        int column = Math.max(0, Math.min(cursorCells[row].length - 1, cursorColumn));
+        int originRow = position == null ? 0 : position.row;
+        int originColumn = position == null ? 0 : position.column;
         Cell cell = cursorCells[row][column];
         Highlight cellStyle = highlights.get(cell.highlight);
 
