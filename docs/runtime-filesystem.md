@@ -90,3 +90,8 @@ The script starts the configured shell through Neovim's process API and compares
 ## Scope boundary
 
 This is filesystem and process-environment scaffolding, not a Linux distribution. It does not install packages, provide a shell, create a chroot, or claim full Linux compatibility. The custom Termux-derived bootstrap and package manager remain future work.
+
+
+## Shared-storage access
+
+Neovim's built-in directory browser enumerates directories using libuv filesystem APIs. Android 11+ scoped storage does not provide general direct-path access to arbitrary shared-storage files. The app can optionally request the user-granted `MANAGE_EXTERNAL_STORAGE` special access so paths such as `/sdcard/` work with Neovim's normal filesystem APIs. This is not needed for private runtime files or documents opened through Android's document picker. Android still blocks other apps' private `Android/data` directories. The permission is not granted automatically and can be declined.
