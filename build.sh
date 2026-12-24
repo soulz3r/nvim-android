@@ -1,9 +1,31 @@
-#!/usr/local/bin/bash
+#!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Neovim Android: FreeBSD/Linuxulator host, Android arm64-v8a target.
+# Neovim Android: FreeBSD/Linuxulator or Linux host, Android arm64-v8a target.
+HOST_OS="$(uname -s)"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/Android}"
-ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/android-ndk-r27c}"
+if [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
+  ANDROID_NDK_HOME="$ANDROID_NDK_HOME"
+elif [[ "$HOST_OS" == "FreeBSD" ]]; then
+  ANDROID_NDK_HOME="$ANDROID_HOME/ndk/android-ndk-r27c"
+else
+  ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+fi
+if [[ -n "${ANDROID_BUILD_TOOLS:-}" ]]; then
+  BUILD_TOOLS="$ANDROID_BUILD_TOOLS"
+elif [[ "$HOST_OS" == "FreeBSD" ]]; then
+  BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
+else
+  BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+fi
+if [[ -n "${LINUX_BASH:-}" ]]; then
+  LINUX_BASH="$LINUX_BASH"
+elif [[ "$HOST_OS" == "FreeBSD" ]]; then
+  LINUX_BASH=/compat/linux/bin/bash
+else
+  LINUX_BASH="$(command -v bash)"
+fi
+SERVE_AFTER_BUILD="${SERVE_AFTER_BUILD:-1}"
 API_LEVEL=36
 MIN_API=28
 ABI=arm64-v8a
@@ -21,13 +43,11 @@ HOST_NVIM_BUILD="$BUILD/host-neovim"
 NVIM_BUILD="$BUILD/neovim"
 NDK_TOOLCHAIN_WRAPPER="$BUILD/android-ndk-toolchain.cmake"
 ANDROID_CLANG_WRAPPER="$BUILD/android-clang-arm64"
-BUILD_TOOLS="$ANDROID_HOME/downloads/build-tools-temp/android-16"
 ANDROID_JAR="$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar"
 AAPT2="$BUILD_TOOLS/aapt2"
 D8_JAR="$BUILD_TOOLS/lib/d8.jar"
 ZIPALIGN="$BUILD_TOOLS/zipalign"
 APKSIGNER="$BUILD_TOOLS/apksigner"
-LINUX_BASH=/compat/linux/bin/bash
 KEYSTORE="$ANDROID_HOME/keystores/nvim-debug.jks"
 CLASSES="$BUILD/classes"
 DEX="$BUILD/dex"
@@ -51,9 +71,38 @@ require_cmd() { command -v "$1" >/dev/null 2>&1 || die "Missing command: $1"; }
 require_file() { [[ -f "$1" ]] || die "Missing file: $1"; }
 require_exec() { [[ -x "$1" ]] || die "Missing executable: $1"; }
 
+download_file() {
+  local url="$1" destination="$2"
+  if command -v fetch >/dev/null 2>&1; then
+    fetch -o "$destination" "$url"
+  elif command -v curl >/dev/null 2>&1; then
+    curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+      --output "$destination" "$url"
+  else
+    die "A downloader is required (FreeBSD fetch or curl)"
+  fi
+}
+
+sha256_file() {
+  if command -v sha256 >/dev/null 2>&1; then
+    sha256 -q "$1"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    die "Missing SHA-256 utility (sha256 or sha256sum)"
+  fi
+}
+
 check_host() {
   step "Checking build host"
-  for cmd in git cmake ninja javac java keytool zip unzip fetch python3 sha256 awk du; do require_cmd "$cmd"; done
+  for cmd in git cmake ninja javac java keytool zip unzip python3 awk du uname; do require_cmd "$cmd"; done
+  if [[ "$HOST_OS" == "FreeBSD" ]]; then
+    require_cmd fetch
+    require_cmd sha256
+  else
+    require_cmd curl
+    require_cmd sha256sum
+  fi
   require_file "$ANDROID_JAR"
   require_file "$D8_JAR"
   require_file "$APKSIGNER"
@@ -62,12 +111,15 @@ check_host() {
   require_exec "$ZIPALIGN"
   require_exec "$LINUX_BASH"
   require_file "$ROOT/AndroidManifest.xml"
+  info "Host: $HOST_OS"
   info "Android API $API_LEVEL; minimum API $MIN_API; ABI $ABI"
+  info "Android build tools: $BUILD_TOOLS"
+  info "Android NDK: $ANDROID_NDK_HOME"
 }
 
 fetch_nvim() {
   step "Fetching Neovim v0.13.0"
-  "$ROOT/scripts/fetch-neovim.sh"
+  bash "$ROOT/scripts/fetch-neovim.sh"
   require_file "$NVIM_SRC/CMakeLists.txt"
 }
 
@@ -79,7 +131,7 @@ prepare_ndk() {
     mkdir -p "$ANDROID_HOME/downloads" "$ANDROID_HOME/ndk"
     if [[ ! -f "$archive" ]]; then
       info "Downloading the Android NDK Linux archive"
-      fetch -o "$archive" https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+      download_file https://dl.google.com/android/repository/android-ndk-r27c-linux.zip "$archive"
     fi
     unzip -q -o "$archive" -d "$ANDROID_HOME/ndk"
   fi
@@ -88,8 +140,8 @@ prepare_ndk() {
   export ANDROID_NDK_HOME
   mkdir -p "$BUILD"
 
-  # NDK CMake toolchains do not recognize FreeBSD as a host OS. Select the
-  # Linux x86_64 NDK tools for Linuxulator, and pin the actual Android ABI/API.
+  # The NDK Linux x86_64 host tools run natively on Linux and through
+  # Linuxulator on FreeBSD. Pin the actual Android ABI and API in both cases.
   cat > "$NDK_TOOLCHAIN_WRAPPER" <<EOF
 set(ANDROID_HOST_TAG "linux-x86_64")
 set(CMAKE_ANDROID_NDK "$ANDROID_NDK_HOME")
@@ -107,7 +159,7 @@ exec "$clang" --target=aarch64-linux-android$MIN_API --sysroot="$ANDROID_NDK_HOM
 EOF
   chmod 755 "$ANDROID_CLANG_WRAPPER"
 
-  info "NDK compiler is executable under Linuxulator (Android arm64-v8a, API $MIN_API)"
+  info "NDK compiler is executable (Android arm64-v8a, API $MIN_API)"
 }
 
 build_neovim() {
@@ -115,11 +167,11 @@ build_neovim() {
   local toolchain="$NDK_TOOLCHAIN_WRAPPER"
 
   # Neovim's cross-build needs host-native LuaJIT, nvim and libnlua0
-  # to generate metadata. Build those first for the FreeBSD host.
+  # to generate metadata. Build those first for the build host.
   # Reset the Android target cache once when its configuration changes.
   # Keep partial downloads and completed dependency builds across retries.
   local deps_config_stamp="$BUILD/android-deps-config"
-  local deps_config_key="nvim-v0.13.0|$ANDROID_NDK_HOME|$ABI|$MIN_API|puc-lua|freebsd-sed-v1"
+  local deps_config_key="nvim-v0.13.0|$HOST_OS|$ANDROID_NDK_HOME|$ABI|$MIN_API|puc-lua|host-sed-v2"
   if [[ ! -f "$deps_config_stamp" ]] || [[ "$(cat "$deps_config_stamp")" != "$deps_config_key" ]]; then
     info "Resetting Android dependency cache for the corrected ABI/API configuration"
     rm -rf "$DEPS_BUILD" "$NVIM_BUILD"
@@ -163,98 +215,25 @@ build_neovim() {
   require_file "$HOST_NVIM_BUILD/bin/nvim"
   require_file "$HOST_NVIM_BUILD/lib/libnlua0.so"
 
-  step "Preparing FreeBSD dependency-build compatibility"
-  # Neovim 0.13's CMake dependency scripts assume GNU sed -i and use
-  # CMAKE_C_COMPILER directly for Lua's Makefile build. FreeBSD sed needs
-  # an explicit empty backup suffix; Lua also needs our Android-target wrapper.
-  python3 - "$NVIM_SRC/cmake/Deps.cmake" \
-    "$NVIM_SRC/cmake.deps/cmake/BuildLua.cmake" \
-    "$NVIM_SRC/cmake.deps/cmake/BuildLuv.cmake" \
-    "$NVIM_SRC/src/nvim/CMakeLists.txt" <<'PY'
-from pathlib import Path
+  step "Applying Neovim v0.13.0 build patch series"
+  python3 "$ROOT/patches/neovim/0.13.0/apply.py" "$NVIM_SRC"
+
+  step "Preparing host sed compatibility"
+  mkdir -p "$BUILD/host-tools"
+  if [[ "$HOST_OS" == "FreeBSD" ]]; then
+    # BSD sed requires an explicit backup suffix after -i; GNU sed does not.
+    cat > "$BUILD/host-tools/sed" <<'PY'
+#!/usr/bin/env python3
+import os
 import sys
 
-deps_path = Path(sys.argv[1])
-lua_path = Path(sys.argv[2])
-luv_path = Path(sys.argv[3])
-nvim_path = Path(sys.argv[4])
-
-def replace_once(path: Path, old: str, new: str) -> None:
-    content = path.read_text()
-    if new in content:
-        return
-    if old not in content:
-        raise SystemExit(f"Unexpected Neovim dependency file contents: {path}")
-    content = content.replace(old, new, 1)
-    path.write_text(content)
-
-replace_once(
-    deps_path,
-    'set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")',
-    """if(NOT DEPS_C_COMPILER)
-  set(DEPS_C_COMPILER "${CMAKE_C_COMPILER}")
-endif()""",
-)
-replace_once(
-    lua_path,
-    '/^CC/s@gcc@${CMAKE_C_COMPILER}@',
-    '/^CC/s@gcc@${DEPS_C_COMPILER}@',
-)
-# The Android cross-build already receives a host-native nlua0 module via
-# NLUA0_HOST_PRG. The target-side module is not used for code generation and
-# cannot link against Lua symbols in the executable under Android's strict
-# shared-library linker flags, so do not put it in the default build graph.
-replace_once(
-    nvim_path,
-    "add_library(nlua0 MODULE)",
-    """if(ANDROID)
-  add_library(nlua0 MODULE EXCLUDE_FROM_ALL)
-else()
-  add_library(nlua0 MODULE)
-endif()""",
-)
-
-replace_once(
-    luv_path,
-    "list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})",
-    """list(APPEND LUV_CMAKE_ARGS -D WITH_LUA_ENGINE=${LUA_ENGINE})
-list(APPEND LUV_CMAKE_ARGS
-  -D LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
-  -D LUA_LIBRARY=${DEPS_INSTALL_DIR}/lib/liblua.a
-  -D LUA_LIBRARIES=${DEPS_INSTALL_DIR}/lib/liblua.a)""",
-)
-
-# Normalize the bundled-libuv block instead of assuming its exact previous
-# contents. This handles a clean upstream file and the earlier libuv-only
-# compatibility patch left behind by a failed build.
-luv_block = """if(USE_BUNDLED_LIBUV)
-  list(APPEND LUV_CMAKE_ARGS
-    -D CMAKE_PREFIX_PATH=${DEPS_INSTALL_DIR}
-    -D LIBUV_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include
-    -D LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a)
-endif()"""
-lines = luv_path.read_text().splitlines()
-normalized = False
-for start, line in enumerate(lines):
-    if line.strip() != "if(USE_BUNDLED_LIBUV)":
-        continue
-    end = next(
-        (index for index in range(start + 1, len(lines))
-         if lines[index].strip() == "endif()"),
-        None,
-    )
-    if end is None:
-        continue
-    block = "\n".join(lines[start:end + 1])
-    if "CMAKE_PREFIX_PATH" not in block or "DEPS_INSTALL_DIR" not in block:
-        continue
-    lines[start:end + 1] = luv_block.splitlines()
-    normalized = True
-    break
-if not normalized and luv_block not in "\n".join(lines):
-    raise SystemExit(f"Could not locate bundled-libuv configuration block: {luv_path}")
-luv_path.write_text("\n".join(lines) + "\n")
+args = []
+for arg in sys.argv[1:]:
+    args.extend(["-i", ""] if arg == "-i" else [arg])
+os.execv("/usr/bin/sed", ["sed", *args])
 PY
+    chmod 755 "$BUILD/host-tools/sed"
+  fi
 
   mkdir -p "$BUILD/host-tools"
   cat > "$BUILD/host-tools/sed" <<'PY'
@@ -392,13 +371,22 @@ summary_and_serve() {
   step "Neovim Android $VERSION_NAME build complete"
   printf 'APK: %s\n' "$SIGNED"
   printf 'Size: '; du -h "$SIGNED" | awk '{print $1}'
-  printf 'SHA-256: '; sha256 -q "$SIGNED"
+  printf 'SHA-256: '; sha256_file "$SIGNED"
+  if [[ "$SERVE_AFTER_BUILD" != "1" ]]; then
+    printf '\n'
+    return 0
+  fi
   printf '\nOpen http://<PC-IP>:%s/ on your phone.\n' "$SERVER_PORT"
   printf 'Press Ctrl+C to stop the server.\n'
   exec python3 -m http.server "$SERVER_PORT" --bind 0.0.0.0 --directory "$BUILD"
 }
 
 main() {
+  if [[ "${1:-}" == "--no-serve" ]]; then
+    SERVE_AFTER_BUILD=0
+    shift
+  fi
+  (( "$#" == 0 )) || die "Usage: ./build.sh [--no-serve]"
   check_host
   fetch_nvim
   prepare_ndk
