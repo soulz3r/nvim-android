@@ -6,7 +6,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 
 - Builds and packages the pinned Neovim v0.13.0 executable and runtime for Android ARM64.
 - Starts Neovim with `--embed` and a persistent app-private home directory. With no file argument, Neovim displays its own built-in intro/splash screen. The app uses normal Neovim startup configuration and ShaDa paths inside its private home.
-- Attaches an Android UI with `nvim_ui_attach()` and `ext_linegrid`.
+- Attaches an Android UI with `nvim_ui_attach()`, line-grid/multigrid rendering, popup-menu events and external command-line events.
 - Reads the MessagePack-RPC output stream on a native reader thread and forwards data to the Java UI.
 - Decodes incremental MessagePack-RPC messages and renders Neovim grid updates with Android Canvas.
 - Handles line-grid events plus basic multigrid window placement, floating-window composition, visibility and grid lifecycle.
@@ -14,7 +14,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Opens documents through Android's Storage Access Framework and watches the private working copy to save changes back to the selected document.
 - Synchronizes Neovim clipboard registers with Android's `ClipboardManager`, including unnamed-plus yanks, paste, and shortcut-bar copy/paste actions.
 - Sends soft-keyboard text, live IME composition updates, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
-- Provides a compact shortcut row for Escape, Tab, Ctrl/Alt modifiers, navigation and delete keys while retaining the Android system keyboard.
+- Provides a compact shortcut row for Open, Save, Copy, Paste, Escape, Tab, Ctrl/Alt modifiers, navigation and delete keys while retaining the Android system keyboard.
 - Sends tap, long-press drag, and swipe-wheel input through Neovim's `nvim_input_mouse()` API and enables Neovim mouse support by default.
 - Processes every argument tuple in batched redraw events and redraws completed frames at Neovim's `flush` boundary.
 - Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
@@ -27,7 +27,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 
 This is a real embedded Neovim UI, not a terminal emulator and not a screenshot of the splash screen. Neovim owns the editor state and emits screen-grid events; Android draws those cells.
 
-The renderer supports the global grid plus basic multigrid composition for normal and floating windows, 24-bit colors, basic text attributes, Neovim cursor shapes and cursor blinking when the UI reports cursor-style metadata, external command-line and popup-menu overlays, tap-to-position, long-press drag selection, and vertical swipe scrolling. It respects redraw ordering and waits for `flush` before presenting a completed frame. Folder/tree browsing, document-provider edge cases, advanced floating-window blending, rich clipboard metadata, and full highlight-aware command-line/popup-menu styling remain unfinished. The app stores Neovim's configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
+The renderer supports the global grid plus basic multigrid composition for normal and floating windows, 24-bit colors, basic text attributes, Neovim cursor shapes and cursor blinking when the UI reports cursor-style metadata, external command-line and popup-menu overlays, tap-to-position, long-press drag selection, and vertical swipe scrolling. It respects redraw ordering and waits for `flush` before presenting a completed frame. Folder/tree browsing, document-provider edge cases, advanced floating-window blending, rich clipboard metadata, and full highlight-aware command-line/popup-menu styling remain unfinished. The app stores Neovim's configuration, data, state and cache under its private application files directory. SAF support currently imports one selected document into a private working copy and syncs writes back; it does not provide folder browsing or a general shared-storage filesystem.
 
 ## Termux runtime direction
 
@@ -68,13 +68,13 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 
 ## Architecture
 
-- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, persistent private home, RPC output callback and keyboard visibility.
+- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, persistent private home, SAF document open/save-back, Android clipboard synchronization, RPC output callback and keyboard visibility.
 - `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer, Android IME/key mapping and touch-to-mouse conversion.
-- `native/jni/bridge.c`: starts/stops Neovim, streams RPC output to Java, sends `nvim_ui_attach`, resize and `nvim_input` requests.
+- `native/jni/bridge.c`: starts/stops Neovim, builds its private environment, streams RPC output to Java, and sends UI attach, focus, resize, mouse and input requests.
 - `native/CMakeLists.txt`: Android NDK build for the JNI library.
 - `scripts/fetch-neovim.sh`: fetches the pinned upstream release.
 - `build.sh`: host and Android builds, APK packaging, signing and local HTTP server.
 
 ## Validation
 
-The Neovim executable and original keyboard/input bootstrap were previously built and launched on the Android device. The current `ext_linegrid` renderer, revised redraw handling, touch gestures, runtime installer, and native shutdown changes have not yet been built into a fresh APK or validated on-device. Source review is not a substitute for that validation.
+The Neovim executable and original keyboard/input bootstrap were previously built and launched on the Android device. The current multigrid renderer, popup/cmdline overlays, keyboard toolbar and IME changes, clipboard bridge, SAF import/save-back, runtime installer, and native lifecycle changes have not yet been built into a fresh APK or validated on-device. Source review is not a substitute for that validation.
