@@ -15,8 +15,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
     private static final String RUNTIME_VERSION = "neovim-0.13.0";
@@ -271,13 +271,15 @@ public final class MainActivity extends Activity {
                     // Preserve the original installation error.
                 }
             }
-            if (previousRuntimeMoved && backup.exists()) {
-                backup.renameTo(runtime);
+            if (previousRuntimeMoved && backup.exists()
+                    && !backup.renameTo(runtime)) {
+                failure.addSuppressed(
+                        new IOException("Could not restore the previous Neovim runtime"));
             }
             try {
                 deleteRecursively(staging);
-            } catch (IOException ignored) {
-                // A later launch will clean the staging directory.
+            } catch (IOException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
             }
             throw failure;
         }
@@ -289,8 +291,15 @@ public final class MainActivity extends Activity {
     private String readRuntimeVersion(File marker) throws IOException {
         try (InputStream input = new FileInputStream(marker)) {
             byte[] data = new byte[64];
-            int count = input.read(data);
-            if (count < 0 || input.read() != -1) {
+            int count = 0;
+            while (count < data.length) {
+                int read = input.read(data, count, data.length - count);
+                if (read < 0) {
+                    break;
+                }
+                count += read;
+            }
+            if (count == data.length || input.read() != -1) {
                 return "";
             }
             return new String(data, 0, count, StandardCharsets.UTF_8).trim();
