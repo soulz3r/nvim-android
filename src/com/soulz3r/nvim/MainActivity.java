@@ -14,15 +14,9 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.HorizontalScrollView;
-import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
@@ -51,7 +45,6 @@ public final class MainActivity extends Activity {
     private volatile boolean nvimStarted;
     private long lastBackPressUptime;
     private static final long BACK_EXIT_INTERVAL_MS = 1800L;
-    private static final int OPEN_DOCUMENT_REQUEST = 1001;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object documentSyncLock = new Object();
     private final Runnable syncDocumentRunnable = this::syncDocumentToUri;
@@ -82,8 +75,7 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff171b22);
 
         /*
@@ -110,53 +102,15 @@ public final class MainActivity extends Activity {
         }
 
         inputView = new NvimInputView(this);
-        root.addView(inputView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(createKeyBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        root.addView(inputView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         root.requestApplyInsets();
         inputView.requestFocus();
         restoreDocumentState();
+        handleIncomingIntent(getIntent());
         startNeovim();
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private HorizontalScrollView createKeyBar() {
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setFillViewport(false);
-        scroll.setBackgroundColor(0xff171b22);
-
-        LinearLayout keys = new LinearLayout(this);
-        keys.setOrientation(LinearLayout.HORIZONTAL);
-        keys.setGravity(Gravity.CENTER_VERTICAL);
-
-        addActionButton(keys, "Open", this::openDocument);
-        addActionButton(keys, "Save", this::saveDocument);
-        addActionButton(keys, "Copy", this::copySelectionToClipboard);
-        addActionButton(keys, "Paste", this::pasteClipboard);
-        addKeyButton(keys, "Esc", "<Esc>");
-        addKeyButton(keys, "Tab", "<Tab>");
-        addModifierButton(keys, "Ctrl", true);
-        addModifierButton(keys, "Alt", false);
-        addKeyButton(keys, "←", "<Left>");
-        addKeyButton(keys, "↓", "<Down>");
-        addKeyButton(keys, "↑", "<Up>");
-        addKeyButton(keys, "→", "<Right>");
-        addKeyButton(keys, "Home", "<Home>");
-        addKeyButton(keys, "End", "<End>");
-        addKeyButton(keys, "PgUp", "<PageUp>");
-        addKeyButton(keys, "PgDn", "<PageDown>");
-        addKeyButton(keys, "Del", "<Del>");
-
-        scroll.addView(keys, new HorizontalScrollView.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        return scroll;
     }
 
     private void startClipboardIntegration(File directory) {
@@ -321,54 +275,45 @@ public final class MainActivity extends Activity {
         }, "clipboard-publish").start();
     }
 
-    private void copySelectionToClipboard() {
-        if (nvimStarted && inputView != null) {
-            inputView.copyToClipboard();
-        }
-    }
-
-    private void pasteClipboard() {
-        if (nvimStarted && inputView != null) {
-            inputView.pasteFromClipboard();
-        }
-    }
-
-    private void addActionButton(LinearLayout parent, String label, Runnable action) {
-        Button button = createKeyButton(label);
-        button.setOnClickListener(view -> action.run());
-        addKeyButtonView(parent, button);
-    }
-
-    private void openDocument() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, OPEN_DOCUMENT_REQUEST);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != OPEN_DOCUMENT_REQUEST || resultCode != RESULT_OK
-                || data == null || data.getData() == null) {
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) {
             return;
         }
 
-        Uri uri = data.getData();
-        int grantFlags = data.getFlags()
-                & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+        String action = intent.getAction();
+        Uri uri = null;
+        if (Intent.ACTION_VIEW.equals(action)) {
+            uri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream instanceof Uri) {
+                uri = (Uri) stream;
+            }
+        }
+        if (uri == null) {
+            return;
+        }
+
+        int flags = intent.getFlags();
+        int grantFlags = flags & (Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        try {
-            getContentResolver().takePersistableUriPermission(uri, grantFlags);
-        } catch (SecurityException ignored) {
-            // Some document providers grant access only for the current activity.
+        if ((flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, grantFlags);
+            } catch (SecurityException ignored) {
+                // Some providers issue temporary grants only.
+            }
         }
 
         boolean writable = (grantFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
         new Thread(() -> importDocument(uri, writable), "document-import").start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
     }
 
     private void importDocument(Uri uri, boolean writable) {
@@ -492,24 +437,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void saveDocument() {
-        if (currentDocumentUri == null || currentDocumentFile == null) {
-            Toast.makeText(this, "Open a document first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (!currentDocumentWritable) {
-            Toast.makeText(this, "The selected document provider granted read-only access",
-                    Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (!nvimStarted || !inputView.sendCommand("write")) {
-            Toast.makeText(this, "Neovim is not ready to save", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        mainHandler.removeCallbacks(syncDocumentRunnable);
-        mainHandler.postDelayed(syncDocumentRunnable, 500L);
-    }
-
     private void watchDocumentFile() {
         if (documentObserver != null) {
             documentObserver.stopWatching();
@@ -569,51 +496,6 @@ public final class MainActivity extends Activity {
                 });
             }
         }, "document-saveback").start();
-    }
-
-    private void addKeyButton(LinearLayout parent, String label, String key) {
-        Button button = createKeyButton(label);
-        button.setOnClickListener(view -> inputView.sendToolbarKey(key));
-        addKeyButtonView(parent, button);
-    }
-
-    private void addModifierButton(LinearLayout parent, String label, boolean control) {
-        Button button = createKeyButton(label);
-        button.setAlpha(0.65f);
-        button.setOnClickListener(view -> {
-            boolean enabled = control
-                    ? inputView.toggleControlModifier()
-                    : inputView.toggleAltModifier();
-            button.setAlpha(enabled ? 1f : 0.65f);
-        });
-        addKeyButtonView(parent, button);
-    }
-
-    private Button createKeyButton(String label) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextSize(12f);
-        button.setTextColor(Color.rgb(220, 226, 235));
-        button.setMinWidth(dp(44));
-        button.setMinimumHeight(dp(40));
-        button.setPadding(dp(8), 0, dp(8), 0);
-        button.setFocusable(false);
-        button.setFocusableInTouchMode(false);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(0xff28313d);
-        background.setCornerRadius(dp(6));
-        button.setBackground(background);
-        button.setStateListAnimator(null);
-        return button;
-    }
-
-    private void addKeyButtonView(LinearLayout parent, Button button) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
-        params.setMargins(dp(3), dp(3), dp(3), dp(3));
-        parent.addView(button, params);
     }
 
     private void startNeovim() {

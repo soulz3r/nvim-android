@@ -190,8 +190,6 @@ public final class NvimInputView extends View {
     private int lastSentColumns;
     private int lastSentRows;
     private String currentMode = "normal";
-    private boolean controlModifier;
-    private boolean altModifier;
 
     public NvimInputView(Context context) {
         super(context);
@@ -230,51 +228,6 @@ public final class NvimInputView extends View {
 
     public void setMouseSink(MouseSink sink) {
         mouseSink = sink;
-    }
-
-    public boolean toggleControlModifier() {
-        controlModifier = !controlModifier;
-        return controlModifier;
-    }
-
-    public boolean toggleAltModifier() {
-        altModifier = !altModifier;
-        return altModifier;
-    }
-
-    public boolean copyToClipboard() {
-        String mode = currentMode.toLowerCase();
-        if (mode.startsWith("v") || mode.startsWith("s")) {
-            return send("y");
-        }
-        return send("yy");
-    }
-
-    public boolean pasteFromClipboard() {
-        if (currentMode.startsWith("i") || currentMode.startsWith("c")) {
-            return send("<C-r>+");
-        }
-        return send("\"+p");
-    }
-
-    public boolean sendToolbarKey(String key) {
-        if (key == null || key.isEmpty()) {
-            return false;
-        }
-        if (!controlModifier && !altModifier) {
-            return send(key);
-        }
-        String inner = key.startsWith("<") && key.endsWith(">")
-                ? key.substring(1, key.length() - 1) : key;
-        StringBuilder modified = new StringBuilder("<");
-        if (controlModifier) {
-            modified.append("C-");
-        }
-        if (altModifier) {
-            modified.append("A-");
-        }
-        modified.append(inner).append(">");
-        return send(modified.toString());
     }
 
     private void sendMouse(String action, float x, float y) {
@@ -1398,19 +1351,6 @@ public final class NvimInputView extends View {
         for (int offset = 0; offset < value.length();) {
             int codePoint = value.codePointAt(offset);
             offset += Character.charCount(codePoint);
-            if ((controlModifier || altModifier)
-                    && codePoint < 128
-                    && Character.isLetter((char) codePoint)) {
-                output.append('<');
-                if (controlModifier) {
-                    output.append("C-");
-                }
-                if (altModifier) {
-                    output.append("A-");
-                }
-                output.append(Character.toLowerCase((char) codePoint)).append('>');
-                continue;
-            }
             switch (codePoint) {
                 case '<':
                     output.append("<LT>");
