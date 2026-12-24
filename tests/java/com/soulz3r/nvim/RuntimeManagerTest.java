@@ -17,6 +17,7 @@ public final class RuntimeManagerTest {
     public static void main(String[] args) throws Exception {
         testNameValidation();
         testInitializationAndEnvironment();
+        testTermuxAppDataEnvironment();
         testLegacyMigration();
         testMigrationCollision();
         testCorruptActiveId();
@@ -59,6 +60,9 @@ public final class RuntimeManagerTest {
             equal(system.homeDirectory.getAbsolutePath(), environment.get("PWD"));
             equal(new File(system.prefixDirectory, "bin").getAbsolutePath(),
                     environment.get("PATH"));
+            equal(root.getParent().toFile().getAbsolutePath(),
+                    environment.get("TERMUX_APP__DATA_DIR"));
+            check(!environment.containsKey("TERMUX_APP__LEGACY_DATA_DIR"));
             equal("/system/bin/sh", environment.get("SHELL"));
             equal("", environment.get("LD_PRELOAD"));
             equal("", environment.get("LD_LIBRARY_PATH"));
@@ -72,6 +76,24 @@ public final class RuntimeManagerTest {
             equal(bash.getAbsolutePath(), environment.get("SHELL"));
             equal(exec.getAbsolutePath(), environment.get("LD_PRELOAD"));
             expectIOException(() -> system.buildProcessEnvironment("relative", "/clipboard"));
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testTermuxAppDataEnvironment() throws Exception {
+        Path root = Files.createTempDirectory("runtime-app-data-");
+        try {
+            Path files = Files.createDirectories(root.resolve("files"));
+            Path legacy = Files.createDirectories(root.resolve("legacy"));
+            RuntimeManager.SystemEnvironment system = new RuntimeManager(
+                    files.toFile(), root.toString(), legacy.toString())
+                    .prepareActiveSystem("Personal");
+            Map<String,String> environment = parse(system.buildProcessEnvironment(
+                    root.resolve("runtime").toString(),
+                    root.resolve("clipboard").toString()));
+            equal(root.toString(), environment.get("TERMUX_APP__DATA_DIR"));
+            equal(legacy.toString(), environment.get("TERMUX_APP__LEGACY_DATA_DIR"));
         } finally {
             deleteTree(root);
         }
