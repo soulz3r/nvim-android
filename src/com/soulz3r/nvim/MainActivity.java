@@ -210,6 +210,19 @@ public final class MainActivity extends Activity {
         return text == null ? "" : text.toString();
     }
 
+    private void copyTextToAndroidClipboard(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        if (clipboardManager == null) {
+            clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        }
+        if (clipboardManager != null) {
+            lastClipboardText = text;
+            clipboardManager.setPrimaryClip(ClipData.newPlainText("Neovim", text));
+        }
+    }
+
     private void shareClipboard(String title) {
         String text = readAndroidClipboardText();
         if (text.isEmpty()) {
@@ -641,6 +654,7 @@ public final class MainActivity extends Activity {
                         nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
                         inputView.setShareSink(this::shareClipboard);
+                        inputView.setClipboardSink(this::copyTextToAndroidClipboard);
                         inputView.setUiSizeSink((columns, rows) -> {
                             boolean attached = nativeUiAttach(columns, rows);
                             if (attached) {
