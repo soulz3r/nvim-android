@@ -9,10 +9,12 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.WindowInsets;
@@ -673,6 +675,7 @@ public final class MainActivity extends Activity {
                         }
                         startClipboardIntegration(clipboard);
                         showSystemKeyboard();
+                        mainHandler.post(this::promptForSharedStorageAccess);
                     } else {
                         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
                     }
@@ -761,6 +764,55 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (nvimStarted) {
             showSystemKeyboard();
+        }
+    }
+
+
+    private void promptForSharedStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Environment.isExternalStorageManager()
+                    || getPreferences(MODE_PRIVATE).getBoolean(
+                            "shared_storage_prompted", false)) {
+                return;
+            }
+
+            getPreferences(MODE_PRIVATE).edit()
+                    .putBoolean("shared_storage_prompted", true)
+                    .apply();
+            new AlertDialog.Builder(this)
+                    .setTitle("Enable shared storage browsing?")
+                    .setMessage(
+                            "To browse paths such as /sdcard/ directly in Neovim, Android "
+                            + "requires the optional All files access setting. This grants "
+                            + "Neovim read/write access to most shared-storage files. It "
+                            + "does not grant access to other apps' private data or "
+                            + "Android/data. You can keep using document sharing without it.")
+                    .setPositiveButton("Open settings", (dialog, which) -> {
+                        try {
+                            Intent settings = new Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(settings);
+                        } catch (Exception unavailable) {
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                            } catch (Exception ignored) {
+                                Toast.makeText(this,
+                                        "Open Settings > Apps > Neovim > All files access",
+                                        Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("Not now", null)
+                    .show();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            }, 4102);
         }
     }
 
