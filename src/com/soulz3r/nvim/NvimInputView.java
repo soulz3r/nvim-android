@@ -127,6 +127,7 @@ public final class NvimInputView extends View {
     private boolean touchPressed;
     private boolean touchScrolling;
     private boolean touchMousePressed;
+    private boolean mouseEnabled = true;
     private float touchStartX;
     private float touchStartY;
     private final Runnable longPressRunnable = () -> {
@@ -240,7 +241,7 @@ public final class NvimInputView extends View {
     }
 
     private void sendMouseAt(String button, String action, float x, float y) {
-        if (mouseSink == null || gridColumns < 1 || gridRows < 1
+        if (!mouseEnabled || mouseSink == null || gridColumns < 1 || gridRows < 1
                 || cellWidth <= 0f || cellHeight <= 0f) {
             return;
         }
@@ -434,6 +435,14 @@ public final class NvimInputView extends View {
         if ("cmdline_block_hide".equals(name)) {
             commandBlockLines.clear();
             invalidate();
+            return;
+        }
+        if ("mouse_on".equals(name)) {
+            mouseEnabled = true;
+            return;
+        }
+        if ("mouse_off".equals(name)) {
+            mouseEnabled = false;
             return;
         }
 
