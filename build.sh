@@ -1,14 +1,14 @@
 #!/usr/local/bin/bash
 set -Eeuo pipefail
 
-# Neovim Android 0.0.1: FreeBSD/Linuxulator host, Android arm64-v8a target.
+# Neovim Android: FreeBSD/Linuxulator host, Android arm64-v8a target.
 ANDROID_HOME="${ANDROID_HOME:-$HOME/Android}"
 ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/android-ndk-r27c}"
 API_LEVEL=36
 MIN_API=28
 ABI=arm64-v8a
-VERSION_CODE=1
-VERSION_NAME=0.0.1
+VERSION_CODE=2
+VERSION_NAME=0.0.2
 SERVER_PORT="${SERVER_PORT:-8000}"
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 BUILD="$ROOT/build"
@@ -371,9 +371,12 @@ compile_java() {
 
 package_apk() {
   step "Packaging, aligning and signing APK"
+  local compiled_resources="$BUILD/resources.zip"
+  "$AAPT2" compile --dir "$ROOT/res" -o "$compiled_resources"
   "$AAPT2" link -o "$UNSIGNED" \
     --manifest "$ROOT/AndroidManifest.xml" \
     -I "$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar" \
+    -R "$compiled_resources" \
     -A "$ASSETS" --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
   (cd "$DEX" && zip -q "$UNSIGNED" classes.dex)
   (cd "$APK_EXTRA" && zip -q -r "$UNSIGNED" lib)

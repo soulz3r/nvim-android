@@ -4,6 +4,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 
 ## Current implementation
 
+- Uses the original Neovim mark as the Android launcher icon, with attribution under CC BY 3.0.
 - Builds and packages the pinned Neovim v0.13.0 executable and runtime for Android ARM64.
 - Starts Neovim with `--embed` and a persistent app-private home directory. With no file argument, Neovim displays its own built-in intro/splash screen. The app uses normal Neovim startup configuration and ShaDa paths inside its private home.
 - Attaches an Android UI with `nvim_ui_attach()`, line-grid/multigrid rendering, popup-menu events and external command-line events.
@@ -29,11 +30,13 @@ This is a real embedded Neovim UI, not a terminal emulator and not a screenshot 
 
 The renderer supports the global grid plus basic multigrid composition for normal and floating windows, fractional Neovim-managed float positions, 24-bit colors, common text attributes, Neovim block/vertical/horizontal cursor shapes with blink timing and a contrast outline, external command-line and popup-menu overlays, nested command-line prompts, tap-to-position, long-press drag selection, and vertical swipe scrolling. It renders completed redraw batches at the `flush` boundary and handles Neovim's zero-argument busy, popup-hide, command-line-block-hide and mouse-mode events. This is not yet a complete Neovim GUI: complex Unicode shaping, advanced floating-window blending and borders, detailed popup/cmdline highlight styling, and full accessibility remain unfinished. The app stores Neovim configuration, data, state and cache under its private application files directory. Documents are opened from Android Files or another app using Open with, Edit, or Share. Neovim edits a private working copy and changes are synced back only when the source grants write permission; there is no in-app file browser or general shared-storage filesystem.
 
-## Termux runtime direction
+## Private Unix environment
 
-The planned Unix environment is based on the Termux package ecosystem, not the Termux terminal application. The app will own its Android UI and Neovim process while a separate runtime layer provides a private Unix prefix, bootstrap installation, and package management.
+The app provisions a private environment under its Android files directory. Each environment has a generated storage ID, a display name, and its own `PREFIX`, `HOME`, and `TMPDIR`. The Android package ID remains `com.soulz3r.nvim`; it is not the Unix environment name.
 
-See [Termux runtime architecture](docs/termux-runtime.md) for the integration constraints and implementation plan. The Termux package source can be fetched separately with:
+First launch asks the user to name the initial environment. The current release deliberately provisions one environment until the custom bootstrap and package lifecycle are proven. RuntimeManager owns its filesystem initialization and constructs the complete environment passed to the native launcher; it migrates the previous HOME without overwriting existing data. The native Neovim process receives the selected environment paths and a prefix-first PATH. This is filesystem scaffolding only; it does not yet install packages or provide a shell.
+
+See [private runtime filesystem](docs/runtime-filesystem.md) and [Termux runtime architecture](docs/termux-runtime.md) for the storage model and package-build constraints. The Termux package source can be fetched separately with:
 
 ```sh
 ./scripts/fetch-termux-packages.sh
@@ -60,7 +63,7 @@ chmod +x build.sh
 
 The first build downloads the NDK and Neovim source and compiles Neovim's dependencies. It requires network access and can take a while. Existing build caches are retained between retries unless the Android dependency configuration changes.
 
-When successful, the script serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.1.apk`. Press Ctrl+C in the server terminal to stop it.
+When successful, the script serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.2.apk`. Press Ctrl+C in the server terminal to stop it.
 
 ## Android compatibility
 
@@ -68,13 +71,15 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 
 ## Architecture
 
-- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, persistent private home, Android document-intent import/save-back, clipboard synchronization, RPC output callback and keyboard visibility.
+- `src/com/soulz3r/nvim/MainActivity.java`: app lifecycle, Neovim process startup, document-intent import/save-back, clipboard synchronization, RPC output callback and keyboard visibility.
+- `src/com/soulz3r/nvim/RuntimeManager.java`: single-environment initialization, validated metadata, locked HOME migration, and the complete child-process environment contract.
 - `src/com/soulz3r/nvim/NvimInputView.java`: incremental MessagePack decoder, Neovim grid model, Canvas renderer, Android IME/key mapping and touch-to-mouse conversion.
-- `native/jni/bridge.c`: starts/stops Neovim, builds its private environment, streams RPC output to Java, and sends UI attach, focus, resize, mouse and input requests.
+- `native/jni/bridge.c`: starts/stops Neovim, applies RuntimeManager's environment overrides, streams RPC output to Java, and sends UI attach, focus, resize, mouse and input requests.
+- `native/jni/runtime_env.c`: validates environment overrides, removes inherited duplicates, and builds the exact environment passed to `posix_spawn`.
 - `native/CMakeLists.txt`: Android NDK build for the JNI library.
 - `scripts/fetch-neovim.sh`: fetches the pinned upstream release.
 - `build.sh`: host and Android builds, APK packaging, signing and local HTTP server.
 
 ## Validation
 
-The Neovim executable and initial input bootstrap were previously built and launched on the Android device. The current cursor renderer, fractional multigrid composition and screen-coordinate mouse routing, nested popup/cmdline overlays, toolbar removal, IME changes, clipboard bridge, document-intent import/save-back, runtime installer, and JNI lifecycle changes have **not** been built into a fresh APK or validated on-device. Static source review is not a substitute for that validation.
+The v0.0.2 application has been built, installed, launched, and checked on a physical Android device. The editor rendering and input, clipboard integration, document handling, and first-run environment setup have been checked. The latest RuntimeManager/JNI environment refactor is covered by CI and needs a fresh device smoke test after rebuilding. Run `tests/runtime-child-env.lua` from Neovim to verify that child processes inherit the expected environment. The custom package bootstrap and Android 10+ executable compatibility layer remain separate gates before package installation is supported.

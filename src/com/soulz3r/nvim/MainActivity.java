@@ -1,6 +1,7 @@
 package com.soulz3r.nvim;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -17,6 +18,7 @@ import android.os.SystemClock;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.EditText;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
@@ -62,8 +64,7 @@ public final class MainActivity extends Activity {
     private String pendingOpenPath;
     private final AtomicLong documentImportGeneration = new AtomicLong();
 
-    private native String nativeStart(String executable, String runtime,
-                                      String homeDirectory, String clipboardDirectory);
+    private native String nativeStart(String executable, String[] environment);
     private native boolean nativeUiAttach(int columns, int rows);
     private native void nativeUiFocus(boolean gained);
     private native boolean nativeInput(String input);
@@ -127,7 +128,47 @@ public final class MainActivity extends Activity {
         if (!handleIncomingIntent(getIntent())) {
             restoreDocumentState();
         }
-        startNeovim();
+        if (getPreferences(MODE_PRIVATE).contains("system_display_name")) {
+            startNeovim();
+        } else {
+            promptForSystemName();
+        }
+    }
+
+    private void promptForSystemName() {
+        EditText nameInput = new EditText(this);
+        nameInput.setSingleLine(true);
+        nameInput.setHint("e.g. Personal");
+        nameInput.setText("Personal");
+        nameInput.setSelection(nameInput.length());
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Name your system")
+                .setMessage("This is a display name only. It will not affect storage paths.")
+                .setView(nameInput)
+                .setPositiveButton("Continue", null)
+                .setNegativeButton("Exit", (ignored, which) -> finish())
+                .setCancelable(false)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            android.widget.Button continueButton =
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            continueButton.setOnClickListener(view -> {
+                String displayName = nameInput.getText().toString();
+                try {
+                    RuntimeManager.validateDisplayName(displayName);
+                } catch (IOException invalidName) {
+                    nameInput.setError(invalidName.getMessage());
+                    return;
+                }
+                getPreferences(MODE_PRIVATE).edit()
+                        .putString("system_display_name", displayName.trim())
+                        .apply();
+                dialog.dismiss();
+                startNeovim();
+            });
+        });
+        dialog.show();
     }
 
     private void startClipboardIntegration(File directory) {
@@ -545,20 +586,14 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File runtime = installRuntime();
+                RuntimeManager.SystemEnvironment system =
+                        new RuntimeManager(this).prepareActiveSystem(
+                                getPreferences(MODE_PRIVATE).getString("system_display_name", "Default"));
 
-                File home = new File(getFilesDir(), "home");
-                File config = new File(home, ".config");
-                File data = new File(home, ".local/share");
-                File state = new File(home, ".local/state");
-                File cache = new File(home, ".cache");
+                File home = system.homeDirectory;
                 File clipboard = new File(home, ".local/share/nvim-android/clipboard");
-                if ((!home.exists() && !home.mkdirs())
-                        || (!config.exists() && !config.mkdirs())
-                        || (!data.exists() && !data.mkdirs())
-                        || (!state.exists() && !state.mkdirs())
-                        || (!cache.exists() && !cache.mkdirs())
-                        || (!clipboard.exists() && !clipboard.mkdirs())) {
-                    throw new IOException("Could not create Neovim's private home directories");
+                if (!clipboard.isDirectory() && !clipboard.mkdirs()) {
+                    throw new IOException("Could not create Neovim's private clipboard directory");
                 }
                 copyAssetFile("neovim/clipboard.lua",
                         new File(clipboard, "provider.lua"));
@@ -581,9 +616,8 @@ public final class MainActivity extends Activity {
                     }
                     result = nativeStart(
                             executable.getAbsolutePath(),
-                            runtime.getAbsolutePath(),
-                            home.getAbsolutePath(),
-                            clipboard.getAbsolutePath());
+                            system.buildProcessEnvironment(
+                                    runtime.getAbsolutePath(), clipboard.getAbsolutePath()));
                 }
 
                 runOnUiThread(() -> {
