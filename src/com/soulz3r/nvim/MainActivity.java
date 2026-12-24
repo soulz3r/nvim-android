@@ -108,8 +108,9 @@ public final class MainActivity extends Activity {
         setContentView(root);
         root.requestApplyInsets();
         inputView.requestFocus();
-        restoreDocumentState();
-        handleIncomingIntent(getIntent());
+        if (!handleIncomingIntent(getIntent())) {
+            restoreDocumentState();
+        }
         startNeovim();
     }
 
@@ -275,9 +276,9 @@ public final class MainActivity extends Activity {
         }, "clipboard-publish").start();
     }
 
-    private void handleIncomingIntent(Intent intent) {
+    private boolean handleIncomingIntent(Intent intent) {
         if (intent == null) {
-            return;
+            return false;
         }
 
         String action = intent.getAction();
@@ -288,10 +289,13 @@ public final class MainActivity extends Activity {
             Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (stream instanceof Uri) {
                 uri = (Uri) stream;
+            } else if (intent.getClipData() != null
+                    && intent.getClipData().getItemCount() > 0) {
+                uri = intent.getClipData().getItemAt(0).getUri();
             }
         }
         if (uri == null) {
-            return;
+            return false;
         }
 
         int flags = intent.getFlags();
@@ -308,6 +312,7 @@ public final class MainActivity extends Activity {
         boolean writable = (grantFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
         Uri documentUri = uri;
         new Thread(() -> importDocument(documentUri, writable), "document-import").start();
+        return true;
     }
 
     @Override
@@ -324,12 +329,12 @@ public final class MainActivity extends Activity {
                 throw new IOException("Could not create private documents directory");
             }
             File directory = new File(documentsRoot,
-                    Long.toString(System.currentTimeMillis()));
+                    Long.toString(System.nanoTime()));
             if (!directory.mkdirs()) {
                 throw new IOException("Could not create private document workspace");
             }
             String displayName = queryDisplayName(uri);
-            String safeName = displayName.replaceAll("[^A-Za-z0-9._-]", "_");
+            String safeName = displayName.replaceAll("[/\\\\\\p{Cntrl}]", "_");
             if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
                 safeName = "document";
             }
