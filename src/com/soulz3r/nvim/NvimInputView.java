@@ -61,6 +61,12 @@ public final class NvimInputView extends View {
 
     private static final Cell BLANK_CELL = new Cell(" ", 0);
 
+    private static final class CompletionItem {
+        String word = "";
+        String kind = "";
+        String menu = "";
+    }
+
     private static final class GridPosition {
         int row;
         int column;
@@ -100,6 +106,7 @@ public final class NvimInputView extends View {
     private final Map<Integer, CursorStyle> cursorStyles = new HashMap<>();
     private final Map<Integer, Cell[][]> grids = new HashMap<>();
     private final Map<Integer, GridPosition> gridPositions = new HashMap<>();
+    private final List<CompletionItem> popupItems = new ArrayList<>();
     private final Object parserLock = new Object();
 
     private InputSink inputSink;
@@ -127,6 +134,16 @@ public final class NvimInputView extends View {
     private int cursorColumn;
     private int cursorRow;
     private int currentModeIndex;
+    private int popupSelected = -1;
+    private int popupRow;
+    private int popupColumn;
+    private int popupGrid = 1;
+    private int popupFirstVisible;
+    private boolean popupVisible;
+    private float popupLeft;
+    private float popupTop;
+    private float popupWidth;
+    private float popupHeight;
     private boolean cursorStyleEnabled;
     private boolean cursorVisible = true;
     private boolean cursorBusy;
@@ -473,6 +490,43 @@ public final class NvimInputView extends View {
                 cursorBusy = false;
                 invalidate();
                 break;
+            case "popupmenu_show":
+                if (args.size() >= 5 && args.get(0) instanceof List) {
+                    popupItems.clear();
+                    for (Object itemValue : (List<?>) args.get(0)) {
+                        if (!(itemValue instanceof List)) {
+                            continue;
+                        }
+                        List<?> item = (List<?>) itemValue;
+                        CompletionItem completion = new CompletionItem();
+                        if (item.size() > 0 && item.get(0) instanceof String) {
+                            completion.word = (String) item.get(0);
+                        }
+                        if (item.size() > 1 && item.get(1) instanceof String) {
+                            completion.kind = (String) item.get(1);
+                        }
+                        if (item.size() > 2 && item.get(2) instanceof String) {
+                            completion.menu = (String) item.get(2);
+                        }
+                        popupItems.add(completion);
+                    }
+                    popupSelected = asInt(args.get(1), -1);
+                    popupRow = asInt(args.get(2), 0);
+                    popupColumn = asInt(args.get(3), 0);
+                    popupGrid = asInt(args.get(4), 1);
+                    popupVisible = !popupItems.isEmpty();
+                }
+                break;
+            case "popupmenu_select":
+                if (!args.isEmpty()) {
+                    popupSelected = asInt(args.get(0), -1);
+                }
+                break;
+            case "popupmenu_hide":
+                popupVisible = false;
+                popupItems.clear();
+                popupSelected = -1;
+                break;
             case "mode_info_set":
                 if (args.size() >= 2) {
                     cursorStyleEnabled = asBoolean(args.get(0));
@@ -784,6 +838,80 @@ public final class NvimInputView extends View {
             }
         }
         drawCursor(canvas);
+        drawPopupMenu(canvas);
+    }
+
+    private void drawPopupMenu(Canvas canvas) {
+        if (!popupVisible || popupItems.isEmpty()) {
+            return;
+        }
+
+        int originRow = 0;
+        int originColumn = 0;
+        if (popupGrid > 1) {
+            GridPosition position = gridPositions.get(popupGrid);
+            if (position == null || !position.visible) {
+                return;
+            }
+            originRow = position.row;
+            originColumn = position.column;
+        }
+
+        int visibleCount = Math.min(8, popupItems.size());
+        popupFirstVisible = Math.max(0, Math.min(
+                popupSelected - visibleCount / 2,
+                popupItems.size() - visibleCount));
+        float padding = Math.max(4f, cellWidth * 0.35f);
+        float maxTextWidth = 0f;
+        for (CompletionItem item : popupItems) {
+            String line = item.word;
+            if (!item.kind.isEmpty()) {
+                line += "  " + item.kind;
+            }
+            if (!item.menu.isEmpty()) {
+                line += "  " + item.menu;
+            }
+            maxTextWidth = Math.max(maxTextWidth, textPaint.measureText(line));
+        }
+        popupWidth = Math.min(getWidth(),
+                Math.max(cellWidth * 12f, maxTextWidth + padding * 2f));
+        popupHeight = visibleCount * cellHeight;
+        popupLeft = Math.max(0f, Math.min(getWidth() - popupWidth,
+                (originColumn + popupColumn) * cellWidth));
+        float anchorTop = (originRow + popupRow) * cellHeight + cellHeight;
+        popupTop = anchorTop + popupHeight <= getHeight()
+                ? anchorTop : Math.max(0f, anchorTop - popupHeight);
+        popupTop = Math.max(0f, Math.min(getHeight() - popupHeight, popupTop));
+
+        fillPaint.setColor(0xff202833);
+        canvas.drawRect(popupLeft, popupTop, popupLeft + popupWidth,
+                popupTop + popupHeight, fillPaint);
+        textPaint.setFakeBoldText(false);
+        textPaint.setTextSkewX(0f);
+        for (int visible = 0; visible < visibleCount; visible++) {
+            int index = popupFirstVisible + visible;
+            CompletionItem item = popupItems.get(index);
+            float top = popupTop + visible * cellHeight;
+            if (index == popupSelected) {
+                fillPaint.setColor(0xff3b4858);
+                canvas.drawRect(popupLeft, top, popupLeft + popupWidth,
+                        top + cellHeight, fillPaint);
+            }
+            textPaint.setColor(DEFAULT_FG);
+            float x = popupLeft + padding;
+            float baseline = top + baselineOffset;
+            canvas.drawText(item.word, x, baseline, textPaint);
+            x += textPaint.measureText(item.word) + padding;
+            if (!item.kind.isEmpty()) {
+                textPaint.setColor(0xffa6b4c4);
+                canvas.drawText(item.kind, x, baseline, textPaint);
+                x += textPaint.measureText(item.kind) + padding;
+            }
+            if (!item.menu.isEmpty() && x < popupLeft + popupWidth) {
+                textPaint.setColor(0xff8b98a8);
+                canvas.drawText(item.menu, x, baseline, textPaint);
+            }
+        }
     }
 
     private void drawGrid(Canvas canvas, int grid, int originColumn,
@@ -1145,6 +1273,10 @@ public final class NvimInputView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if (handlePopupTap(event.getX(), event.getY())) {
+                    requestFocus();
+                    return true;
+                }
                 requestFocus();
                 touchPressed = true;
                 touchScrolling = false;
@@ -1230,6 +1362,28 @@ public final class NvimInputView extends View {
             default:
                 return true;
         }
+    }
+
+    private boolean handlePopupTap(float x, float y) {
+        if (!popupVisible || x < popupLeft || x >= popupLeft + popupWidth
+                || y < popupTop || y >= popupTop + popupHeight) {
+            return false;
+        }
+        int visible = (int) ((y - popupTop) / cellHeight);
+        int target = popupFirstVisible + visible;
+        if (target < 0 || target >= popupItems.size()) {
+            return true;
+        }
+        int current = popupSelected;
+        if (current < 0) {
+            sendKeys("<Down>", target + 1);
+        } else if (target > current) {
+            sendKeys("<Down>", target - current);
+        } else if (target < current) {
+            sendKeys("<Up>", current - target);
+        }
+        send("<C-y>");
+        return true;
     }
 
     @Override
