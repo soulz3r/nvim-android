@@ -46,11 +46,11 @@ This fetches a pinned upstream source checkout for inspection. It is not yet par
 
 ## Host requirements
 
-The build is intended for FreeBSD with 64-bit Linuxulator enabled. The Android NDK Linux host tools must execute through Linuxulator. No VM, Android Studio, Gradle, or Linux desktop environment is used.
+The complete APK build supports FreeBSD with 64-bit Linuxulator and native Linux x86_64. FreeBSD remains the primary local development host; Linux CI runs the same build script to provide an independent, reproducible APK build. No Android Studio, Gradle, desktop environment, or local VM is required.
 
-Expected existing tools: FreeBSD Bash, Git, CMake, Ninja, Java/JDK, zip, unzip and Python 3; Android SDK Platform 36 at `$HOME/Android/platforms/android-36`; Android Build Tools extracted at `$HOME/Android/downloads/build-tools-temp/android-16`; debug key at `$HOME/Android/keystores/nvim-debug.jks` with alias `nvim`; and a working Linuxulator runtime.
+On FreeBSD, the Android NDK Linux host tools execute through Linuxulator. Use FreeBSD Bash, Git, CMake, Ninja, Java/JDK, zip, unzip, Python 3, Android SDK Platform 36, the project's extracted Build Tools, and a debug keystore. On Linux, use the standard Android SDK layout with Platform 36, Build Tools 36.0.0, and NDK 27.2.12479018, plus the same native build tools.
 
-The script downloads Android NDK r27c on its first run. `ANDROID_HOME`, `ANDROID_NDK_HOME` and `SERVER_PORT` can be overridden.
+The script defaults to the existing FreeBSD SDK layout or the standard Linux SDK layout. `ANDROID_HOME`, `ANDROID_NDK_HOME`, `ANDROID_BUILD_TOOLS`, `LINUX_BASH`, and `SERVER_PORT` can be overridden. FreeBSD downloads use `fetch`; Linux downloads use `curl`.
 
 ## Build
 
@@ -63,7 +63,7 @@ chmod +x build.sh
 
 The first build downloads the NDK and Neovim source and compiles Neovim's dependencies. It requires network access and can take a while. Existing build caches are retained between retries unless the Android dependency configuration changes.
 
-When successful, the script serves the build directory on port 8000. Open `http://<FreeBSD-host-IP>:8000/` on the phone and install `nvim-android-0.0.2.apk`. Press Ctrl+C in the server terminal to stop it.
+When successful, the script serves the build directory on port 8000. Open `http://<host-IP>:8000/` on the phone and install `nvim-android-0.0.2.apk`. Use `./build.sh --no-serve` in CI or when you only want the signed APK without starting the download server. Press Ctrl+C in the server terminal to stop the server.
 
 ## Android compatibility
 
