@@ -21,7 +21,6 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.EditText;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import java.io.File;
