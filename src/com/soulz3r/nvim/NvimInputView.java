@@ -1282,6 +1282,20 @@ public final class NvimInputView extends View {
         fillPaint.setColor(cursorFill);
         fillPaint.setAlpha(255);
         canvas.drawRect(cursorLeft, cursorTop, cursorRight, cursorBottom, fillPaint);
+
+        float luminance = (0.2126f * Color.red(cursorFill)
+                + 0.7152f * Color.green(cursorFill)
+                + 0.0722f * Color.blue(cursorFill)) / 255f;
+        linePaint.setColor(luminance > 0.5f ? Color.BLACK : Color.WHITE);
+        float halfStroke = Math.max(1f,
+                getResources().getDisplayMetrics().density) * 0.5f;
+        linePaint.setStrokeWidth(halfStroke * 2f);
+        canvas.drawRect(
+                cursorLeft + halfStroke, cursorTop + halfStroke,
+                Math.max(cursorLeft + halfStroke, cursorRight - halfStroke),
+                Math.max(cursorTop + halfStroke, cursorBottom - halfStroke),
+                linePaint);
+
         if ("block".equals(shape)
                 && cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
             textPaint.setColor(cursorText);
@@ -1394,8 +1408,12 @@ public final class NvimInputView extends View {
     }
 
     private void sendKeys(String key, int count) {
-        StringBuilder output = new StringBuilder(key.length() * count);
-        for (int i = 0; i < count; i++) {
+        if (key == null || key.isEmpty() || count <= 0) {
+            return;
+        }
+        int boundedCount = Math.min(count, 4096);
+        StringBuilder output = new StringBuilder(key.length() * boundedCount);
+        for (int i = 0; i < boundedCount; i++) {
             output.append(key);
         }
         send(output.toString());
@@ -1648,6 +1666,13 @@ public final class NvimInputView extends View {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         return handleHardwareKey(event) || super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        sendCurrentSize();
+        resetCursorBlink();
     }
 
     private static final class NeedMoreData extends Exception {

@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -58,6 +59,7 @@ public final class MainActivity extends Activity {
     private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
     private String lastClipboardText;
     private String pendingOpenPath;
+    private final AtomicLong documentImportGeneration = new AtomicLong();
 
     private native String nativeStart(String executable, String runtime,
                                       String homeDirectory, String clipboardDirectory);
@@ -311,7 +313,9 @@ public final class MainActivity extends Activity {
 
         boolean writable = (grantFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
         Uri documentUri = uri;
-        new Thread(() -> importDocument(documentUri, writable), "document-import").start();
+        long generation = documentImportGeneration.incrementAndGet();
+        new Thread(() -> importDocument(documentUri, writable, generation),
+                "document-import").start();
         return true;
     }
 
@@ -322,7 +326,7 @@ public final class MainActivity extends Activity {
         handleIncomingIntent(intent);
     }
 
-    private void importDocument(Uri uri, boolean writable) {
+    private void importDocument(Uri uri, boolean writable, long generation) {
         try {
             File documentsRoot = new File(getFilesDir(), "documents");
             if (!documentsRoot.isDirectory() && !documentsRoot.mkdirs()) {
@@ -351,10 +355,11 @@ public final class MainActivity extends Activity {
                     output.write(buffer, 0, count);
                 }
                 output.flush();
+                output.getFD().sync();
             }
 
             runOnUiThread(() -> {
-                if (destroyed) {
+                if (destroyed || generation != documentImportGeneration.get()) {
                     return;
                 }
                 currentDocumentUri = uri;
@@ -365,6 +370,11 @@ public final class MainActivity extends Activity {
                         .putString("document_path", localFile.getAbsolutePath())
                         .apply();
                 watchDocumentFile();
+                if (!writable) {
+                    Toast.makeText(this,
+                            "Opened a read-only document copy. Changes cannot be saved to its source.",
+                            Toast.LENGTH_LONG).show();
+                }
                 if (nvimStarted) {
                     openPathInNeovim(localFile.getAbsolutePath());
                 } else {
@@ -422,16 +432,18 @@ public final class MainActivity extends Activity {
                 break;
             }
         }
-        if (!hasRead) {
-            return;
-        }
-        currentDocumentUri = uri;
+        // Always restore the private working copy. If the provider grant
+        // expired, keep it editable locally but disable syncing to the source.
+        currentDocumentUri = hasRead ? uri : null;
         currentDocumentFile = file;
-        currentDocumentWritable = hasWrite;
+        currentDocumentWritable = hasRead && hasWrite;
         pendingOpenPath = file.getAbsolutePath();
-        watchDocumentFile();
-        if (!hasWrite) {
-            Toast.makeText(this, "This document is read-only in its provider",
+        if (hasRead) {
+            watchDocumentFile();
+        }
+        if (!currentDocumentWritable) {
+            Toast.makeText(this,
+                    "Restored the local document copy; its original provider is not writable.",
                     Toast.LENGTH_SHORT).show();
         }
     }
@@ -458,11 +470,11 @@ public final class MainActivity extends Activity {
         }
         String targetName = currentDocumentFile.getName();
         documentObserver = new FileObserver(parent.getAbsolutePath(),
-                FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO
-                        | FileObserver.CREATE | FileObserver.MODIFY) {
+                FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
             @Override
             public void onEvent(int event, String path) {
-                if (path == null || targetName.equals(path)) {
+                if (targetName.equals(path)
+                        && (event & (FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO)) != 0) {
                     mainHandler.removeCallbacks(syncDocumentRunnable);
                     mainHandler.postDelayed(syncDocumentRunnable, 450L);
                 }
@@ -557,7 +569,13 @@ public final class MainActivity extends Activity {
                     if ("Neovim process started".equals(result)) {
                         nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
-                        inputView.setUiSizeSink(this::nativeUiAttach);
+                        inputView.setUiSizeSink((columns, rows) -> {
+                            boolean attached = nativeUiAttach(columns, rows);
+                            if (attached) {
+                                nativeUiFocus(hasWindowFocus());
+                            }
+                            return attached;
+                        });
                         inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
                         if (pendingOpenPath != null) {
@@ -565,7 +583,6 @@ public final class MainActivity extends Activity {
                             pendingOpenPath = null;
                         }
                         startClipboardIntegration(clipboard);
-                        nativeUiFocus(hasWindowFocus());
                         showSystemKeyboard();
                     } else {
                         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
