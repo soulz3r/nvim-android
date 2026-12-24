@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.ViewGroup;
@@ -29,6 +30,8 @@ public final class MainActivity extends Activity {
     private final Object nativeLock = new Object();
     private volatile boolean destroyed;
     private volatile boolean nvimStarted;
+    private long lastBackPressUptime;
+    private static final long BACK_EXIT_INTERVAL_MS = 1800L;
 
     private native String nativeStart(String executable, String runtime, String homeDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
@@ -180,8 +183,19 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (nvimStarted && inputView != null && inputView.sendEscape()) {
-            return;
+        if (nvimStarted && inputView != null) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastBackPressUptime < BACK_EXIT_INTERVAL_MS) {
+                lastBackPressUptime = 0L;
+                super.onBackPressed();
+                return;
+            }
+
+            lastBackPressUptime = now;
+            if (inputView.sendEscape()) {
+                Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
         super.onBackPressed();
     }
