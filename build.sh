@@ -344,6 +344,7 @@ package_apk() {
     --manifest "$ROOT/AndroidManifest.xml" \
     -I "$ANDROID_HOME/platforms/android-$API_LEVEL/android.jar" \
     -R "$compiled_resources" \
+    --auto-add-overlay \
     -A "$ASSETS" --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
   (cd "$DEX" && zip -q "$UNSIGNED" classes.dex)
   (cd "$APK_EXTRA" && zip -q -r "$UNSIGNED" lib)
