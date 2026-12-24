@@ -42,7 +42,14 @@ See [private runtime filesystem](docs/runtime-filesystem.md) and [Termux runtime
 ./scripts/fetch-termux-packages.sh
 ```
 
-This fetches a pinned upstream source checkout for inspection. It is not yet part of the APK build and does not imply that Termux packages can already be installed or executed. The custom-prefix bootstrap, package repository, and Android execution environment still need to be implemented and validated.
+This fetches a pinned upstream source checkout for inspection. It is not part of the APK build and does not imply that packages can be installed or executed. The custom-prefix identity overlay is applied separately and has its own tests:
+
+```sh
+python3 patches/termux-packages/748c1b7b6880b576b095830d0bdfb9790f107141/apply.py \
+  third_party/termux-packages
+```
+
+That overlay only patches the upstream application ID and the rootfs subdirectory. The bootstrap format, Android path identity, linker-backed execution, and child-process behavior are still unproven.
 
 ## Host requirements
 
