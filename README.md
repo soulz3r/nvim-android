@@ -22,7 +22,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 
 This is a real embedded Neovim UI, not a terminal emulator and not a screenshot of the splash screen. Neovim owns the editor state and emits screen-grid events; Android draws those cells.
 
-The current renderer supports Neovim's single global grid, 24-bit colors, basic text attributes, tap-to-position, long-press drag selection, and vertical swipe scrolling. It respects redraw ordering and waits for `flush` before presenting a completed frame. Multigrid windows, floating windows, full cursor-shape and blink behavior, external command-line and popup-menu UI, clipboard integration, and Android document-picker integration remain unimplemented. The app stores Neovim's configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
+The current renderer supports Neovim's single global grid, 24-bit colors, basic text attributes, Neovim cursor shapes and cursor blinking when the UI reports cursor-style metadata, tap-to-position, long-press drag selection, and vertical swipe scrolling. It respects redraw ordering and waits for `flush` before presenting a completed frame. Multigrid windows, floating windows, external command-line and popup-menu UI, clipboard integration, and Android document-picker integration remain unimplemented. The app stores Neovim's configuration, data, state and cache under its private application files directory. It does not yet expose shared phone storage through Android's document picker.
 
 ## Termux runtime direction
 

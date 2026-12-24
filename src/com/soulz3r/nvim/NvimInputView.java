@@ -651,8 +651,8 @@ public final class NvimInputView extends View {
         }
 
         Cell[][] cursorCells = grids.get(cursorGrid);
-        if (cursorVisible && cursorStyleEnabled
-                && cursorCells != null && cursorRow >= 0 && cursorRow < cursorCells.length
+        if (cursorVisible && cursorCells != null
+                && cursorRow >= 0 && cursorRow < cursorCells.length
                 && cursorColumn >= 0 && cursorColumn < cursorCells[cursorRow].length) {
             Cell cell = cursorCells[cursorRow][cursorColumn];
             Highlight style = highlights.get(cell.highlight);
@@ -667,7 +667,8 @@ public final class NvimInputView extends View {
             }
             float left = cursorColumn * cellWidth;
             float top = cursorRow * cellHeight;
-            CursorStyle cursor = cursorStyles.get(currentModeIndex);
+            CursorStyle cursor = cursorStyleEnabled
+                    ? cursorStyles.get(currentModeIndex) : null;
             String shape = cursor == null ? "block" : cursor.shape;
             float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
             float cursorLeft = left;
