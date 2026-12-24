@@ -64,7 +64,7 @@ public final class RuntimeManagerTest {
             equal("", environment.get("LD_LIBRARY_PATH"));
 
             File bash = new File(system.prefixDirectory, "bin/bash");
-            File exec = new File(system.prefixDirectory, "lib/libtermux-exec.so");
+            File exec = new File(system.prefixDirectory, "lib/libtermux-exec-ld-preload.so");
             check(bash.createNewFile());
             check(exec.createNewFile());
             environment = parse(system.buildProcessEnvironment(
