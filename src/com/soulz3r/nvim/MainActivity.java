@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
     private final Object nativeLock = new Object();
     private volatile boolean destroyed;
     private volatile boolean nvimStarted;
+    private volatile boolean nvimUiAttached;
     private long lastBackPressUptime;
     private static final long BACK_EXIT_INTERVAL_MS = 1800L;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -303,10 +304,11 @@ public final class MainActivity extends Activity {
         int flags = intent.getFlags();
         int grantFlags = flags & (Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        if ((flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+        if ((flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
+                && grantFlags != 0) {
             try {
                 getContentResolver().takePersistableUriPermission(uri, grantFlags);
-            } catch (SecurityException ignored) {
+            } catch (SecurityException | IllegalArgumentException ignored) {
                 // Some providers issue temporary grants only.
             }
         }
@@ -581,6 +583,7 @@ public final class MainActivity extends Activity {
                         inputView.setUiSizeSink((columns, rows) -> {
                             boolean attached = nativeUiAttach(columns, rows);
                             if (attached) {
+                                nvimUiAttached = true;
                                 nativeUiFocus(hasWindowFocus());
                             }
                             return attached;
@@ -625,6 +628,7 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!destroyed) {
                     nvimStarted = false;
+                    nvimUiAttached = false;
                     finish();
                 }
             });
@@ -667,7 +671,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (nvimStarted) {
+        if (nvimStarted && nvimUiAttached) {
             nativeUiFocus(hasFocus);
             if (hasFocus) {
                 showSystemKeyboard();
@@ -876,6 +880,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        nvimUiAttached = false;
         mainHandler.removeCallbacks(syncDocumentRunnable);
         mainHandler.removeCallbacks(publishClipboardRunnable);
         if (clipboardObserver != null) {

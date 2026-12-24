@@ -157,6 +157,7 @@ public final class NvimInputView extends View {
     private String commandLinePrefix = "";
     private String commandLinePrompt = "";
     private String commandLineSpecial = "";
+    private boolean commandLineSpecialShift;
     private int commandLinePosition;
     private int commandLineIndent;
     private int commandLineLevel;
@@ -241,38 +242,22 @@ public final class NvimInputView extends View {
     }
 
     private void sendMouseAt(String button, String action, float x, float y) {
-        if (!mouseEnabled || mouseSink == null || gridColumns < 1 || gridRows < 1
-                || cellWidth <= 0f || cellHeight <= 0f) {
+        if (!mouseEnabled || mouseSink == null || cellWidth <= 0f || cellHeight <= 0f
+                || x < 0f || y < 0f || x >= getWidth() || y >= getHeight()) {
             return;
         }
 
-        int screenColumn = (int) (x / cellWidth);
-        int screenRow = (int) (y / cellHeight);
-        if (screenColumn < 0 || screenRow < 0) {
+        int column = (int) (x / cellWidth);
+        int row = (int) (y / cellHeight);
+        if (column < 0 || row < 0 || column >= gridColumns || row >= gridRows) {
             return;
         }
 
-        List<Integer> order = orderedGridIds();
-        for (int index = order.size() - 1; index >= 0; index--) {
-            int grid = order.get(index);
-            GridPosition position = gridPositions.get(grid);
-            Cell[][] cells = grids.get(grid);
-            if (position == null || !position.visible || !position.mouseEnabled
-                    || cells == null || cells.length == 0) {
-                continue;
-            }
-            int row = screenRow - position.row;
-            int column = screenColumn - position.column;
-            if (row >= 0 && row < cells.length
-                    && column >= 0 && column < cells[row].length) {
-                mouseSink.send(button, action, "", grid, row, column);
-                return;
-            }
-        }
-
-        if (screenRow < gridRows && screenColumn < gridColumns) {
-            mouseSink.send(button, action, "", 1, screenRow, screenColumn);
-        }
+        // Floating windows are positioned with win_float_pos screen_row/
+        // screen_col and compindex. In that Neovim positioning mode, send
+        // screen coordinates with grid 0 so Neovim chooses the target window
+        // and honors each window's mouse_enabled flag.
+        mouseSink.send(button, action, "", 0, row, column);
     }
 
     private List<Integer> orderedGridIds() {
@@ -545,6 +530,7 @@ public final class NvimInputView extends View {
                     commandLineIndent = Math.max(0, Math.min(80, asInt(args.get(4), 0)));
                     commandLineLevel = asInt(args.get(5), 0);
                     commandLineSpecial = "";
+                    commandLineSpecialShift = false;
                     commandLineVisible = true;
                 }
                 break;
@@ -559,6 +545,7 @@ public final class NvimInputView extends View {
                         == commandLineLevel) {
                     commandLineSpecial = args.get(0) instanceof String
                             ? (String) args.get(0) : "";
+                    commandLineSpecialShift = asBoolean(args.get(1));
                 }
                 break;
             case "cmdline_hide":
@@ -566,6 +553,7 @@ public final class NvimInputView extends View {
                         == commandLineLevel) {
                     commandLineVisible = false;
                     commandLineSpecial = "";
+                    commandLineSpecialShift = false;
                 }
                 break;
             case "cmdline_block_show":
@@ -1004,36 +992,54 @@ public final class NvimInputView extends View {
         if (!commandLineVisible) {
             return;
         }
+
         fillPaint.setColor(defaultBackground);
         canvas.drawRect(0f, lineTop, getWidth(), lineTop + cellHeight, fillPaint);
+
         StringBuilder prefix = new StringBuilder(commandLinePrefix);
         prefix.append(commandLinePrompt);
         for (int index = 0; index < commandLineIndent; index++) {
             prefix.append(' ');
         }
         String visibleText = prefix + commandLineText;
-        textPaint.setColor(defaultForeground);
-        textPaint.setFakeBoldText(false);
-        textPaint.setTextSkewX(0f);
-        canvas.drawText(visibleText, 0f, lineTop + baselineOffset, textPaint);
-
         int contentOffset = utf8ByteOffsetToCharOffset(
                 commandLineText, commandLinePosition);
         int cursorOffset = Math.min(visibleText.length(),
                 prefix.length() + contentOffset);
-        float cursorX = textPaint.measureText(visibleText, 0, cursorOffset);
+        String beforeCursor = visibleText.substring(0, cursorOffset);
+        String afterCursor = visibleText.substring(cursorOffset);
+        float cursorX = textPaint.measureText(beforeCursor);
+
+        textPaint.setColor(defaultForeground);
+        textPaint.setFakeBoldText(false);
+        textPaint.setTextSkewX(0f);
+
+        boolean hasSpecial = !commandLineSpecial.isEmpty();
+        if (hasSpecial && commandLineSpecialShift) {
+            canvas.drawText(beforeCursor, 0f, lineTop + baselineOffset, textPaint);
+            float specialWidth = textPaint.measureText(commandLineSpecial);
+            float afterX = cursorX + specialWidth;
+            canvas.drawText(afterCursor, afterX, lineTop + baselineOffset, textPaint);
+        } else {
+            canvas.drawText(visibleText, 0f, lineTop + baselineOffset, textPaint);
+        }
+
         fillPaint.setColor(defaultForeground);
         canvas.drawRect(cursorX, lineTop, cursorX + cellWidth,
                 lineTop + cellHeight, fillPaint);
-        if (cursorOffset < visibleText.length()) {
-            textPaint.setColor(defaultBackground);
-            String cursorText = visibleText.substring(cursorOffset,
-                    visibleText.offsetByCodePoints(cursorOffset, 1));
-            canvas.drawText(cursorText, cursorX, lineTop + baselineOffset, textPaint);
+
+        String cursorText;
+        if (hasSpecial) {
+            cursorText = commandLineSpecial;
+        } else if (!afterCursor.isEmpty()) {
+            int nextEnd = afterCursor.offsetByCodePoints(0, 1);
+            cursorText = afterCursor.substring(0, nextEnd);
+        } else {
+            cursorText = "";
         }
-        if (!commandLineSpecial.isEmpty()) {
-            textPaint.setColor(0xffffcc66);
-            canvas.drawText(commandLineSpecial, cursorX, lineTop + baselineOffset, textPaint);
+        if (!cursorText.isEmpty()) {
+            textPaint.setColor(defaultBackground);
+            canvas.drawText(cursorText, cursorX, lineTop + baselineOffset, textPaint);
         }
     }
 
@@ -1043,7 +1049,8 @@ public final class NvimInputView extends View {
             return;
         }
 
-        int visibleCount = Math.min(8, popupItems.size());
+        int availableRows = Math.max(1, (int) (getHeight() / cellHeight));
+        int visibleCount = Math.min(Math.min(8, availableRows), popupItems.size());
         popupSelected = popupSelected < -1 || popupSelected >= popupItems.size()
                 ? -1 : popupSelected;
         popupFirstVisible = Math.max(0, Math.min(
