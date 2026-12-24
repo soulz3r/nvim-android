@@ -69,6 +69,17 @@ public final class NvimInputView extends View {
         String menu = "";
     }
 
+    private static final class CommandLineState {
+        String text = "";
+        String prefix = "";
+        String prompt = "";
+        String special = "";
+        int position;
+        int indent;
+        int level;
+        boolean specialShift;
+    }
+
     private static final class GridPosition {
         int row;
         int column;
@@ -117,6 +128,7 @@ public final class NvimInputView extends View {
     private final Map<Integer, GridPosition> gridPositions = new HashMap<>();
     private final List<CompletionItem> popupItems = new ArrayList<>();
     private final List<String> commandBlockLines = new ArrayList<>();
+    private final Map<Integer, CommandLineState> commandLineStates = new HashMap<>();
     private final Object parserLock = new Object();
 
     private InputSink inputSink;
@@ -516,6 +528,9 @@ public final class NvimInputView extends View {
                 break;
             case "cmdline_show":
                 if (args.size() >= 6) {
+                    if (commandLineVisible) {
+                        saveCommandLineState();
+                    }
                     commandLineText = chunksToText(args.get(0));
                     commandLinePosition = Math.max(0, asInt(args.get(1), 0));
                     commandLinePrefix = args.get(2) instanceof String
@@ -527,12 +542,14 @@ public final class NvimInputView extends View {
                     commandLineSpecial = "";
                     commandLineSpecialShift = false;
                     commandLineVisible = true;
+                    saveCommandLineState();
                 }
                 break;
             case "cmdline_pos":
                 if (args.size() >= 2 && asInt(args.get(1), commandLineLevel)
                         == commandLineLevel) {
                     commandLinePosition = Math.max(0, asInt(args.get(0), 0));
+                    saveCommandLineState();
                 }
                 break;
             case "cmdline_special_char":
@@ -541,14 +558,16 @@ public final class NvimInputView extends View {
                     commandLineSpecial = args.get(0) instanceof String
                             ? (String) args.get(0) : "";
                     commandLineSpecialShift = asBoolean(args.get(1));
+                    saveCommandLineState();
                 }
                 break;
             case "cmdline_hide":
-                if (!args.isEmpty() && asInt(args.get(0), commandLineLevel)
-                        == commandLineLevel) {
-                    commandLineVisible = false;
-                    commandLineSpecial = "";
-                    commandLineSpecialShift = false;
+                if (!args.isEmpty()) {
+                    int hiddenLevel = asInt(args.get(0), commandLineLevel);
+                    commandLineStates.remove(hiddenLevel);
+                    if (commandLineVisible && hiddenLevel == commandLineLevel) {
+                        restoreCommandLineState();
+                    }
                 }
                 break;
             case "cmdline_block_show":
