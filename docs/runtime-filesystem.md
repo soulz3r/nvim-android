@@ -52,6 +52,8 @@ The RuntimeManager is the single source of truth for the Neovim process environm
 - `VIMRUNTIME` to the separately installed Neovim runtime
 - XDG config, data, state, and cache directories below HOME
 - `SHELL` uses prefix Bash when installed, otherwise Android's `/system/bin/sh`
+- `TERMUX_APP__DATA_DIR` is taken from Android `ApplicationInfo.dataDir`, so `termux-exec` can recognize modern `/data/user/<id>/<package>` paths
+- `TERMUX_APP__LEGACY_DATA_DIR` is exported only when `/data/data/<package>` is actually accessible
 - `LD_PRELOAD` points to `$PREFIX/lib/libtermux-exec-ld-preload.so` only when the bootstrap has installed it; otherwise it is explicitly empty
 - `LD_LIBRARY_PATH` is explicitly empty; packages must use the correct absolute `DT_RUNPATH`
 
@@ -83,7 +85,7 @@ After rebuilding and installing the latest APK, run `tests/runtime-child-env.lua
 :luafile /path/to/tests/runtime-child-env.lua
 ```
 
-The script starts the configured shell through Neovim's process API and compares `PREFIX`, `HOME`, `TMPDIR`, `PATH`, `SHELL`, `LD_PRELOAD`, and `LD_LIBRARY_PATH` in the child with the parent. This is a required smoke test before installing packages, especially for LSP servers and formatters.
+The script starts the configured shell through Neovim's process API and compares `PREFIX`, `HOME`, `TMPDIR`, `PATH`, `SHELL`, `TERMUX_APP__DATA_DIR`, `TERMUX_APP__LEGACY_DATA_DIR`, `LD_PRELOAD`, and `LD_LIBRARY_PATH` in the child with the parent. This is a required smoke test before installing packages, especially for LSP servers and formatters.
 
 ## Scope boundary
 
