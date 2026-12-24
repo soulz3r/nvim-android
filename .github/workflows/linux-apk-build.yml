@@ -50,6 +50,14 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;27.2.12479018"
 
+      - name: Select pinned Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
       - name: Create ephemeral CI signing key
         shell: bash
         run: |
