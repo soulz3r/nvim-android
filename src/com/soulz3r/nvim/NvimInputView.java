@@ -110,8 +110,7 @@ public final class NvimInputView extends View {
         setBackgroundColor(DEFAULT_BG);
 
         textPaint.setColor(DEFAULT_FG);
-        // Compact mobile default; 15sp left too few columns on high-density phone displays.
-        textPaint.setTextSize(10f * getResources().getDisplayMetrics().scaledDensity);
+        textPaint.setTextSize(15f * getResources().getDisplayMetrics().scaledDensity);
         textPaint.setTypeface(Typeface.MONOSPACE);
         textPaint.setSubpixelText(true);
 
