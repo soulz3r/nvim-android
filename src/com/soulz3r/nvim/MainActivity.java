@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private static final long BACK_EXIT_INTERVAL_MS = 1800L;
     private static final int OPEN_DOCUMENT_REQUEST = 1001;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Object documentSyncLock = new Object();
     private final Runnable syncDocumentRunnable = this::syncDocumentToUri;
     private Uri currentDocumentUri;
     private File currentDocumentFile;
@@ -342,17 +343,21 @@ public final class MainActivity extends Activity {
             return;
         }
         new Thread(() -> {
-            try (InputStream input = new FileInputStream(file);
-                 OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
-                if (output == null) {
-                    throw new IOException("Document provider returned no output stream");
+            try {
+                synchronized (documentSyncLock) {
+                    try (InputStream input = new FileInputStream(file);
+                         OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (output == null) {
+                            throw new IOException("Document provider returned no output stream");
+                        }
+                        byte[] buffer = new byte[16384];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, count);
+                        }
+                        output.flush();
+                    }
                 }
-                byte[] buffer = new byte[16384];
-                int count;
-                while ((count = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
-                }
-                output.flush();
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (!destroyed) {
