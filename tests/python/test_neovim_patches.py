@@ -52,7 +52,7 @@ vim.bo.includeexpr = [[v:lua.require'vim._ftplugin.lua'.includeexpr(v:fname)]]
 vim.bo.omnifunc = vim.lua_omnifunc
 vim.wo[0][0].foldexpr = 'v:lua.vim.treesitter.foldexpr()'
 vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
-  .. '\n call v:lua.vim.treesitter.stop()'
+  .. '\\n call v:lua.vim.treesitter.stop()'
 """,
         )
         write(
@@ -69,7 +69,7 @@ vim.b.undo_ftplugin = vim.b.undo_ftplugin .. ' | call v:lua.vim.treesitter.stop(
 vim.keymap.set('n', 'gO', function()
 end, { buf = 0 })
 vim.b.undo_ftplugin = (vim.b.undo_ftplugin or '')
-  .. '\n call v:lua.vim.treesitter.stop()'
+  .. '\\n call v:lua.vim.treesitter.stop()'
 """,
         )
         write(
