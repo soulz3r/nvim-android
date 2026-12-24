@@ -224,11 +224,11 @@ public final class MainActivity extends Activity {
                 output.write(value.toString().getBytes(StandardCharsets.UTF_8));
                 output.getFD().sync();
             }
-            if (destination.exists() && !destination.delete()) {
-                throw new IOException("Could not replace clipboard input file");
-            }
             if (!temporary.renameTo(destination)) {
-                throw new IOException("Could not commit clipboard input file");
+                if (!destination.exists() || !destination.delete()
+                        || !temporary.renameTo(destination)) {
+                    throw new IOException("Could not commit clipboard input file");
+                }
             }
         } catch (Exception error) {
             if (!destroyed) {

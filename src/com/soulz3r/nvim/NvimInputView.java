@@ -232,7 +232,8 @@ public final class NvimInputView extends View {
     }
 
     public boolean copyToClipboard() {
-        if (currentMode.startsWith("v") || currentMode.startsWith("s")) {
+        String mode = currentMode.toLowerCase();
+        if (mode.startsWith("v") || mode.startsWith("s")) {
             return send("y");
         }
         return send("yy");
