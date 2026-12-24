@@ -210,6 +210,19 @@ public final class MainActivity extends Activity {
         return text == null ? "" : text.toString();
     }
 
+    private void shareClipboard(String title) {
+        String text = readAndroidClipboardText();
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+        shareIntent.setType("text/plain");
+        shareIntent.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(shareIntent, title));
+    }
+
     private void updateClipboardInput() {
         if (clipboardDirectory == null) {
             return;
@@ -627,6 +640,7 @@ public final class MainActivity extends Activity {
                     if ("Neovim process started".equals(result)) {
                         nvimStarted = true;
                         inputView.setInputSink(this::nativeInput);
+                        inputView.setShareSink(this::shareClipboard);
                         inputView.setUiSizeSink((columns, rows) -> {
                             boolean attached = nativeUiAttach(columns, rows);
                             if (attached) {
