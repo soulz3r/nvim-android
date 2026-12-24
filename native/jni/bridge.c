@@ -149,7 +149,7 @@ static void *read_nvim_output(void *unused) {
   }
   jint attach_result = (*java_vm)->GetEnv(java_vm, (void **)&env, JNI_VERSION_1_6);
   if (attach_result == JNI_EDETACHED) {
-    if ((*java_vm)->AttachCurrentThread(java_vm, (void **)&env, NULL) != JNI_OK) {
+    if ((*java_vm)->AttachCurrentThread(java_vm, &env, NULL) != JNI_OK) {
       return NULL;
     }
     attached_here = 1;
