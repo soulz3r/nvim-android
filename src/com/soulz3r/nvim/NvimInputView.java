@@ -1696,7 +1696,7 @@ public final class NvimInputView extends View {
                         touchScrollRemainder += delta;
                         float threshold = Math.max(12f, cellHeight);
                         while (Math.abs(touchScrollRemainder) >= threshold) {
-                            String direction = touchScrollRemainder < 0f ? "up" : "down";
+                            String direction = touchScrollRemainder < 0f ? "down" : "up";
                             sendMouseWheel(direction, x, y);
                             touchScrollRemainder += touchScrollRemainder < 0f
                                     ? threshold : -threshold;

@@ -95,11 +95,24 @@ public final class MainActivity extends Activity {
                 android.graphics.Insets safe = insets.getInsets(safeTypes);
                 android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
 
+                int bottomInset = Math.max(safe.bottom, ime.bottom);
                 view.setPadding(
                         safe.left,
                         safe.top,
                         safe.right,
-                        Math.max(safe.bottom, ime.bottom));
+                        bottomInset);
+
+                /*
+                 * Re-measure the editor after IME inset changes. The Neovim
+                 * grid dimensions are derived from NvimInputView's measured
+                 * bounds; explicitly request layout so the final row cannot
+                 * remain allocated beneath the on-screen keyboard.
+                 */
+                view.requestLayout();
+                if (inputView != null) {
+                    inputView.requestLayout();
+                    inputView.invalidate();
+                }
                 return insets;
             });
         }
