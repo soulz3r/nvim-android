@@ -1,0 +1,6 @@
+# Neovim v0.13.0 local build patch series
+0001-dependency-compiler-override
+0002-lua-cross-compiler
+0003-exclude-android-host-nlua
+0004-bundled-lua-for-luv
+0005-normalize-bundled-libuv
