@@ -184,7 +184,6 @@ public final class NvimInputView extends View {
         public void run() {
             CursorStyle style = cursorStyles.get(currentModeIndex);
             if (!cursorStyleEnabled || cursorBusy || style == null
-                    || style.blinkWait <= 0
                     || style.blinkOn <= 0 || style.blinkOff <= 0) {
                 cursorVisible = true;
                 invalidate();
@@ -917,7 +916,6 @@ public final class NvimInputView extends View {
         cursorVisible = true;
         CursorStyle style = cursorStyles.get(currentModeIndex);
         if (cursorStyleEnabled && !cursorBusy && style != null
-                && style.blinkWait > 0
                 && style.blinkOn > 0 && style.blinkOff > 0) {
             postDelayed(cursorBlinkRunnable, style.blinkWait);
         }
