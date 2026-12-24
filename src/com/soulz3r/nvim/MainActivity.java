@@ -306,7 +306,8 @@ public final class MainActivity extends Activity {
         }
 
         boolean writable = (grantFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0;
-        new Thread(() -> importDocument(uri, writable), "document-import").start();
+        Uri documentUri = uri;
+        new Thread(() -> importDocument(documentUri, writable), "document-import").start();
     }
 
     @Override

@@ -172,6 +172,7 @@ public final class NvimInputView extends View {
         public void run() {
             CursorStyle style = cursorStyles.get(currentModeIndex);
             if (!cursorStyleEnabled || cursorBusy || style == null
+                    || style.blinkWait <= 0
                     || style.blinkOn <= 0 || style.blinkOff <= 0) {
                 cursorVisible = true;
                 invalidate();
@@ -288,10 +289,6 @@ public final class NvimInputView extends View {
                 int byComposition = Integer.compare(a.compIndex, b.compIndex);
                 if (byComposition != 0) {
                     return byComposition;
-                }
-                int byZ = Integer.compare(a.zIndex, b.zIndex);
-                if (byZ != 0) {
-                    return byZ;
                 }
             } else {
                 int byRow = Integer.compare(a.row, b.row);
@@ -413,6 +410,20 @@ public final class NvimInputView extends View {
             invalidate();
             return;
         }
+        // busy_start and busy_stop are zero-argument UI events, so they have
+        // no argument tuple for the generic event loop below.
+        if ("busy_start".equals(name)) {
+            cursorBusy = true;
+            removeCallbacks(cursorBlinkRunnable);
+            cursorVisible = true;
+            invalidate();
+            return;
+        }
+        if ("busy_stop".equals(name)) {
+            cursorBusy = false;
+            resetCursorBlink();
+            return;
+        }
 
         // A redraw event can carry more than one argument set. For example,
         // Neovim batches several grid_line or hl_attr_define updates together.
@@ -469,16 +480,6 @@ public final class NvimInputView extends View {
                 if (args.size() >= 2) {
                     defineHighlight(asInt(args.get(0), 0), args.get(1));
                 }
-                break;
-            case "busy_start":
-                cursorBusy = true;
-                removeCallbacks(cursorBlinkRunnable);
-                cursorVisible = true;
-                invalidate();
-                break;
-            case "busy_stop":
-                cursorBusy = false;
-                resetCursorBlink();
                 break;
             case "popupmenu_show":
                 if (args.size() >= 5 && args.get(0) instanceof List) {
@@ -846,6 +847,7 @@ public final class NvimInputView extends View {
         cursorVisible = true;
         CursorStyle style = cursorStyles.get(currentModeIndex);
         if (cursorStyleEnabled && !cursorBusy && style != null
+                && style.blinkWait > 0
                 && style.blinkOn > 0 && style.blinkOff > 0) {
             postDelayed(cursorBlinkRunnable, style.blinkWait);
         }
@@ -931,13 +933,30 @@ public final class NvimInputView extends View {
         canvas.drawColor(defaultBackground);
 
         drawGrid(canvas, 1, 0, 0, false);
-        for (int grid : orderedGridIds()) {
+        List<Integer> orderedGrids = orderedGridIds();
+        for (int grid : orderedGrids) {
             GridPosition position = gridPositions.get(grid);
-            if (position != null && position.visible) {
+            if (position != null && position.visible && !position.floating) {
                 drawGrid(canvas, grid, position.column, position.row, true);
             }
         }
-        drawCursor(canvas);
+
+        GridPosition cursorPosition = gridPositions.get(cursorGrid);
+        boolean cursorInFloat = cursorGrid != 1
+                && cursorPosition != null && cursorPosition.floating;
+        if (!cursorInFloat) {
+            drawCursor(canvas);
+        }
+
+        for (int grid : orderedGrids) {
+            GridPosition position = gridPositions.get(grid);
+            if (position != null && position.visible && position.floating) {
+                drawGrid(canvas, grid, position.column, position.row, true);
+            }
+        }
+        if (cursorInFloat) {
+            drawCursor(canvas);
+        }
         drawCommandLine(canvas);
         drawPopupMenu(canvas);
     }
@@ -1162,60 +1181,69 @@ public final class NvimInputView extends View {
         if (!cursorVisible || cursorBusy || commandLineVisible) {
             return;
         }
+
         Cell[][] cursorCells = grids.get(cursorGrid);
+        GridPosition position = cursorGrid == 1 ? null : gridPositions.get(cursorGrid);
+        int drawGrid = cursorGrid;
         if (cursorCells == null || cursorRow < 0 || cursorRow >= cursorCells.length
-                || cursorColumn < 0 || cursorColumn >= cursorCells[cursorRow].length) {
+                || cursorColumn < 0 || cursorColumn >= cursorCells[cursorRow].length
+                || (cursorGrid != 1 && (position == null || !position.visible))) {
+            // A transient grid-position update must not make the editor cursor
+            // disappear. Fall back to the global grid until the next redraw.
+            drawGrid = 1;
+            cursorCells = grids.get(1);
+            position = null;
+        }
+        if (cursorCells == null || cursorCells.length == 0) {
             return;
         }
 
-        int originRow = 0;
-        int originColumn = 0;
-        if (cursorGrid != 1) {
-            GridPosition position = gridPositions.get(cursorGrid);
-            if (position == null || !position.visible) {
-                return;
-            }
-            originRow = position.row;
-            originColumn = position.column;
+        int row = Math.max(0, Math.min(cursorCells.length - 1, cursorRow));
+        int column = Math.max(0, Math.min(cursorCells[row].length - 1, cursorColumn));
+        if (cursorCells[row].length == 0) {
+            return;
         }
 
-        Cell cell = cursorCells[cursorRow][cursorColumn];
-        Highlight style = highlights.get(cell.highlight);
-        int foreground = style != null && style.hasForeground
-                ? style.foreground : defaultForeground;
-        int background = style != null && style.hasBackground
-                ? style.background : defaultBackground;
-        if (style != null && style.reverse) {
-            int swap = foreground;
-            foreground = background;
-            background = swap;
+        int originRow = drawGrid == 1 || position == null ? 0 : position.row;
+        int originColumn = drawGrid == 1 || position == null ? 0 : position.column;
+        Cell cell = cursorCells[row][column];
+        Highlight cellStyle = highlights.get(cell.highlight);
+
+        int cellForeground = cellStyle != null && cellStyle.hasForeground
+                ? cellStyle.foreground : defaultForeground;
+        int cellBackground = cellStyle != null && cellStyle.hasBackground
+                ? cellStyle.background : defaultBackground;
+        if (cellStyle != null && cellStyle.reverse) {
+            int swap = cellForeground;
+            cellForeground = cellBackground;
+            cellBackground = swap;
         }
 
         CursorStyle cursor = cursorStyleEnabled
                 ? cursorStyles.get(currentModeIndex) : null;
-        if (cursor != null && cursor.hasAttrId) {
-            if (cursor.attrId == 0) {
-                int swap = foreground;
-                foreground = background;
-                background = swap;
-            } else {
-                Highlight cursorHighlight = highlights.get(cursor.attrId);
-                if (cursorHighlight != null) {
-                    foreground = cursorHighlight.hasForeground
-                            ? cursorHighlight.foreground : defaultForeground;
-                    background = cursorHighlight.hasBackground
-                            ? cursorHighlight.background : defaultBackground;
-                    if (cursorHighlight.reverse) {
-                        int swap = foreground;
-                        foreground = background;
-                        background = swap;
-                    }
+        int cursorFill = cellForeground;
+        int cursorText = cellBackground;
+        Highlight cursorStyle = null;
+        if (cursor != null && cursor.hasAttrId && cursor.attrId != 0) {
+            cursorStyle = highlights.get(cursor.attrId);
+            if (cursorStyle != null) {
+                cursorFill = cursorStyle.hasBackground
+                        ? cursorStyle.background : cellForeground;
+                cursorText = cursorStyle.hasForeground
+                        ? cursorStyle.foreground : cellBackground;
+                if (cursorStyle.reverse) {
+                    int swap = cursorFill;
+                    cursorFill = cursorText;
+                    cursorText = swap;
                 }
             }
         }
+        // Neovim's attr_id == 0 means reverse the underlying cell. In cursor
+        // coordinates the fill is the cell foreground and the glyph is the
+        // cell background, so no second color swap is needed here.
 
-        float left = (originColumn + cursorColumn) * cellWidth;
-        float top = (originRow + cursorRow) * cellHeight;
+        float left = (originColumn + column) * cellWidth;
+        float top = (originRow + row) * cellHeight;
         String shape = cursor == null ? "block" : cursor.shape;
         float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
         float cursorLeft = left;
@@ -1228,16 +1256,20 @@ public final class NvimInputView extends View {
             cursorTop = cursorBottom - Math.max(1f, cellHeight * percentage);
         }
 
-        fillPaint.setColor(foreground);
-        canvas.drawRect(new RectF(cursorLeft, cursorTop, cursorRight, cursorBottom), fillPaint);
-        if ("block".equals(shape)) {
-            textPaint.setColor(background);
-            textPaint.setFakeBoldText(style != null && style.bold);
-            textPaint.setTextSkewX(0f);
-            if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
-                canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
-            }
+        fillPaint.setColor(cursorFill);
+        fillPaint.setAlpha(255);
+        canvas.drawRect(cursorLeft, cursorTop, cursorRight, cursorBottom, fillPaint);
+        if ("block".equals(shape)
+                && cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+            textPaint.setColor(cursorText);
+            textPaint.setAlpha(255);
+            textPaint.setFakeBoldText(cursorStyle != null
+                    ? cursorStyle.bold : cellStyle != null && cellStyle.bold);
+            textPaint.setTextSkewX(cursorStyle != null && cursorStyle.italic
+                    ? -0.22f : cellStyle != null && cellStyle.italic ? -0.22f : 0f);
+            canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
             textPaint.setFakeBoldText(false);
+            textPaint.setTextSkewX(0f);
         }
     }
 
