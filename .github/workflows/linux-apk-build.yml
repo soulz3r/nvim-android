@@ -71,6 +71,9 @@ jobs:
 
       - name: Build complete APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: android
+          ANDROID_KEY_PASSWORD: android
         run: |
           set -euo pipefail
           ./build.sh --no-serve
