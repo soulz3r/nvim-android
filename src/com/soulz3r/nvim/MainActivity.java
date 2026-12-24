@@ -204,11 +204,12 @@ public final class MainActivity extends Activity {
         if (text.equals(lastClipboardText)) {
             return;
         }
-        lastClipboardText = text;
-        writeClipboardInput(clipboardDirectory, text);
+        if (writeClipboardInput(clipboardDirectory, text)) {
+            lastClipboardText = text;
+        }
     }
 
-    private void writeClipboardInput(File directory, String text) {
+    private boolean writeClipboardInput(File directory, String text) {
         try {
             JSONArray lines = new JSONArray();
             for (String line : text.split("\n", -1)) {
@@ -230,12 +231,14 @@ public final class MainActivity extends Activity {
                     throw new IOException("Could not commit clipboard input file");
                 }
             }
+            return true;
         } catch (Exception error) {
             if (!destroyed) {
                 runOnUiThread(() -> Toast.makeText(this,
                         "Clipboard sync failed: " + error.getMessage(),
                         Toast.LENGTH_SHORT).show());
             }
+            return false;
         }
     }
 
