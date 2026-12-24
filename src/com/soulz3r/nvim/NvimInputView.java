@@ -1159,8 +1159,8 @@ public final class NvimInputView extends View {
             popupTop = Math.max(0f, commandLineTop - popupHeight);
             anchorTop = commandLineTop;
         } else {
-            int originRow = 0;
-            int originColumn = 0;
+            float originRow = 0f;
+            float originColumn = 0f;
             if (popupGrid > 1) {
                 GridPosition position = gridPositions.get(popupGrid);
                 if (position == null || !position.visible) {
