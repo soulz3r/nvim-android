@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <errno.h>
 #include <pthread.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -159,7 +160,29 @@ static void *read_nvim_output(void *unused) {
   }
 
   unsigned char buffer[8192];
-  for (;;) {
+  struct pollfd output_poll = {
+    .fd = nvim_stdout,
+    .events = POLLIN | POLLHUP,
+    .revents = 0
+  };
+  while (!atomic_load(&stopping)) {
+    int ready = poll(&output_poll, 1, 100);
+    if (ready < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (ready == 0) {
+      continue;
+    }
+    if (output_poll.revents & POLLNVAL) {
+      break;
+    }
+    if ((output_poll.revents & (POLLIN | POLLHUP | POLLERR)) == 0) {
+      continue;
+    }
+
     ssize_t count = read(nvim_stdout, buffer, sizeof(buffer));
     if (count < 0 && errno == EINTR) {
       continue;
