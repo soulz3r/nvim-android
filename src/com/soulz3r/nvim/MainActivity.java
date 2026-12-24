@@ -563,6 +563,8 @@ public final class MainActivity extends Activity {
         button.setMinWidth(dp(44));
         button.setMinimumHeight(dp(40));
         button.setPadding(dp(8), 0, dp(8), 0);
+        button.setFocusable(false);
+        button.setFocusableInTouchMode(false);
         GradientDrawable background = new GradientDrawable();
         background.setColor(0xff28313d);
         background.setCornerRadius(dp(6));
@@ -865,6 +867,23 @@ public final class MainActivity extends Activity {
         }
         if (!file.delete()) {
             throw new IOException("Could not remove " + file);
+        }
+    }
+
+    private void copyAssetFile(String assetPath, File destination) throws IOException {
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("Could not create " + parent);
+        }
+        try (InputStream input = getAssets().open(assetPath);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[16384];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.flush();
+            output.getFD().sync();
         }
     }
 
