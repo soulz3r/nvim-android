@@ -216,7 +216,7 @@ static int send_ui_attach_locked(int columns, int rows) {
   message[p++] = 0x93; /* [width, height, options] */
   p += pack_uint(message + p, (uint32_t)columns);
   p += pack_uint(message + p, (uint32_t)rows);
-  message[p++] = 0x84; /* RGB, linegrid, multigrid and popupmenu UI extensions. */
+  message[p++] = 0x85; /* RGB, linegrid, multigrid, popupmenu and cmdline. */
   p += pack_string(message + p, "rgb", 3);
   message[p++] = 0xc3;
   p += pack_string(message + p, "ext_linegrid", 12);
@@ -224,6 +224,8 @@ static int send_ui_attach_locked(int columns, int rows) {
   p += pack_string(message + p, "ext_multigrid", 13);
   message[p++] = 0xc3;
   p += pack_string(message + p, "ext_popupmenu", 13);
+  message[p++] = 0xc3;
+  p += pack_string(message + p, "ext_cmdline", 11);
   message[p++] = 0xc3;
   return write_all(nvim_stdin, message, p);
 }
