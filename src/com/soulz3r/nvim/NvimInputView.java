@@ -55,13 +55,16 @@ public final class NvimInputView extends View {
 
     private static final int ACTION_COPY = 1;
     private static final int ACTION_PASTE = 2;
-    private static final int ACTION_MORE = 3;
+    private static final int ACTION_SELECT_ALL = 3;
+    private static final int ACTION_MORE = 4;
 
     private static final int CONTEXT_SELECT_ALL = 11;
-    private static final int CONTEXT_CUT = 12;
-    private static final int CONTEXT_COPY_MESSAGES = 13;
-    private static final int CONTEXT_SHARE_SELECTED = 14;
-    private static final int CONTEXT_SHARE_MESSAGES = 15;
+    private static final int CONTEXT_SELECT_TO_TOP = 12;
+    private static final int CONTEXT_SELECT_TO_BOTTOM = 13;
+    private static final int CONTEXT_CUT = 14;
+    private static final int CONTEXT_COPY_MESSAGES = 15;
+    private static final int CONTEXT_SHARE_SELECTED = 16;
+    private static final int CONTEXT_SHARE_MESSAGES = 17;
 
     private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
@@ -160,6 +163,8 @@ public final class NvimInputView extends View {
     private boolean touchPressed;
     private boolean touchScrolling;
     private boolean touchMousePressed;
+    private boolean touchCommandBlock;
+    private boolean selectionContextIsCommandBlock;
     private boolean longPressTriggered;
     private boolean longPressMoved;
     private boolean mouseEnabled = true;
@@ -167,9 +172,13 @@ public final class NvimInputView extends View {
     private float touchStartY;
     private final Runnable longPressRunnable = () -> {
         if (touchPressed && !touchScrolling && !touchMousePressed) {
-            sendMouse("press", touchStartX, touchStartY);
-            touchMousePressed = true;
+            touchCommandBlock = isCommandBlockAt(touchStartY);
+            if (!touchCommandBlock) {
+                sendMouse("press", touchStartX, touchStartY);
+                touchMousePressed = true;
+            }
             longPressTriggered = true;
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
     };
     private float touchLastY;
@@ -237,6 +246,10 @@ public final class NvimInputView extends View {
         setLongClickable(true);
         setOnCreateContextMenuListener((menu, view, menuInfo) -> {
             menu.add(Menu.NONE, CONTEXT_SELECT_ALL, Menu.NONE, "Select all")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SELECT_TO_TOP, Menu.NONE, "Select to top")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SELECT_TO_BOTTOM, Menu.NONE, "Select to bottom")
                     .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
             menu.add(Menu.NONE, CONTEXT_CUT, Menu.NONE, "Cut")
                     .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
@@ -1633,6 +1646,8 @@ public final class NvimInputView extends View {
                         | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, "Copy").setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, "Paste").setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_SELECT_ALL, Menu.NONE, "Select all")
+                        .setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, "More")
                         .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
                 return true;
@@ -1647,10 +1662,16 @@ public final class NvimInputView extends View {
             public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
                 switch (item.getItemId()) {
                     case ACTION_COPY: {
-                        boolean copied = send("\"+y");
+                        boolean copied = selectionContextIsCommandBlock
+                                ? copyMessagesToClipboard() : send("\"+y");
                         mode.finish();
                         return copied;
                     }
+                    case ACTION_SELECT_ALL:
+                        if (selectionContextIsCommandBlock) {
+                            return copyMessagesToClipboard();
+                        }
+                        return send("<Esc>ggVG");
                     case ACTION_PASTE: {
                         boolean pasted = send("\"+p");
                         mode.finish();
@@ -1693,15 +1714,22 @@ public final class NvimInputView extends View {
     private boolean handleTouchContextMenuItem(MenuItem item) {
         switch (item.getItemId()) {
             case CONTEXT_SELECT_ALL: {
+                if (selectionContextIsCommandBlock) {
+                    return copyMessagesToClipboard();
+                }
                 boolean selected = send("<Esc>ggVG");
                 if (selected) {
-                    // The context menu closes after a choice. Reopen the floating
-                    // actions so Select all can be followed immediately by Copy.
                     postDelayed(() -> showTouchContextMenu(
                             contextAnchorX, contextAnchorY), 180L);
                 }
                 return selected;
             }
+            case CONTEXT_SELECT_TO_TOP:
+                return selectionContextIsCommandBlock
+                        ? copyMessagesToClipboard() : send("<Esc>vgg");
+            case CONTEXT_SELECT_TO_BOTTOM:
+                return selectionContextIsCommandBlock
+                        ? copyMessagesToClipboard() : send("<Esc>vG");
             case CONTEXT_CUT:
                 return send("\"+d");
             case CONTEXT_COPY_MESSAGES:
@@ -1725,6 +1753,17 @@ public final class NvimInputView extends View {
 
     private boolean copyMessagesToClipboard() {
         return sendCommand("lua vim.fn.setreg('+', vim.fn.execute('messages'))");
+    }
+
+    private boolean isCommandBlockAt(float y) {
+        if (commandBlockLines.isEmpty() || cellHeight <= 0f) {
+            return false;
+        }
+        float lineTop = Math.max(0f, getHeight() - cellHeight);
+        int visibleCount = Math.min(commandBlockLines.size(),
+                Math.max(0, (int) (lineTop / cellHeight)));
+        float blockTop = lineTop - visibleCount * cellHeight;
+        return visibleCount > 0 && y >= blockTop && y < lineTop;
     }
 
     private void shareClipboardAfterCopy(String title) {
@@ -1832,6 +1871,8 @@ public final class NvimInputView extends View {
                 touchPressed = true;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
+                selectionContextIsCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 touchStartX = event.getX();
@@ -1866,6 +1907,11 @@ public final class NvimInputView extends View {
                         longPressMoved = true;
                     }
 
+                    if (touchCommandBlock && longPressTriggered) {
+                        touchLastY = y;
+                        return true;
+                    }
+
                     if (touchScrolling) {
                         touchScrollRemainder += delta;
                         float threshold = Math.max(12f, cellHeight);
@@ -1898,19 +1944,16 @@ public final class NvimInputView extends View {
                     }
                 }
                 if (openContextMenu) {
-                    if (!longPressMoved) {
-                        // A stationary long-press selects the word under the
-                        // pointer. A dragged long-press keeps Neovim's mouse
-                        // selection instead of replacing it.
+                    selectionContextIsCommandBlock = touchCommandBlock;
+                    if (!longPressMoved && !touchCommandBlock) {
                         send("viw");
                     }
-                    // Show actions only after the selection gesture is
-                    // complete, using the finger's release position.
                     showTouchContextMenu(event.getX(), event.getY());
                 }
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
@@ -1928,6 +1971,7 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 return true;
@@ -1939,6 +1983,7 @@ public final class NvimInputView extends View {
                 touchPressed = false;
                 touchScrolling = false;
                 touchMousePressed = false;
+                touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
                 return true;
