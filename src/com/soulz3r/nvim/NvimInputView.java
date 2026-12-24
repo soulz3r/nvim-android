@@ -641,7 +641,6 @@ public final class NvimInputView extends View {
                     position.compIndex = asInt(args.get(5), 0);
                     position.floating = true;
                     position.visible = true;
-                    position.mouseEnabled = false;
                 }
                 break;
             case "win_hide":
