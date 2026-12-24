@@ -6,6 +6,15 @@
         android:minSdkVersion="28"
         android:targetSdkVersion="36" />
 
+    <!-- Optional broad access enables Neovim's direct-path directory browser on Android 11+. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
     <application
         android:label="Neovim"
         android:icon="@drawable/neovim_mark"
