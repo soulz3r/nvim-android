@@ -487,7 +487,7 @@ public final class MainActivity extends Activity {
                 if (targetName.equals(path)
                         && (event & (FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO)) != 0) {
                     mainHandler.removeCallbacks(syncDocumentRunnable);
-                    mainHandler.postDelayed(syncDocumentRunnable, 450L);
+                    mainHandler.postDelayed(syncDocumentRunnable, 120L);
                 }
             }
         };
@@ -879,6 +879,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (currentDocumentWritable) {
+            mainHandler.removeCallbacks(syncDocumentRunnable);
+            syncDocumentToUri();
+        }
         destroyed = true;
         nvimUiAttached = false;
         mainHandler.removeCallbacks(syncDocumentRunnable);
