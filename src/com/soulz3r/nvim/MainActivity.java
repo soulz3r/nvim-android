@@ -347,7 +347,7 @@ public final class MainActivity extends Activity {
             }
             File localFile = new File(directory, safeName);
             try (InputStream input = getContentResolver().openInputStream(uri);
-                 OutputStream output = new FileOutputStream(localFile)) {
+                 FileOutputStream output = new FileOutputStream(localFile)) {
                 if (input == null) {
                     throw new IOException("Document provider returned no input stream");
                 }
