@@ -1387,7 +1387,10 @@ public final class NvimInputView extends View {
         boolean previousAlt = altModifier;
         controlModifier = false;
         altModifier = false;
-        boolean result = sendText(":" + command + "\n");
+        boolean result = send("<Esc>");
+        if (result) {
+            result = sendText(":" + command + "\n");
+        }
         controlModifier = previousControl;
         altModifier = previousAlt;
         return result;
