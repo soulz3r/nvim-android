@@ -9,13 +9,13 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Attaches an Android UI with `nvim_ui_attach()`, line-grid/multigrid rendering, popup-menu events and external command-line events.
 - Reads the MessagePack-RPC output stream on a native reader thread and forwards data to the Java UI.
 - Decodes incremental MessagePack-RPC messages and renders Neovim grid updates with Android Canvas.
-- Handles line-grid events plus basic multigrid window placement, floating-window composition, visibility and grid lifecycle.
+- Handles line-grid events plus basic multigrid window placement, floating-window composition order, fractional screen positions, visibility and grid lifecycle.
 - Handles external popup-menu and command-line events with native Canvas overlays.
 - Accepts Android `ACTION_VIEW`, `ACTION_EDIT` and `ACTION_SEND` document intents. It imports the selected file into a private working copy and syncs completed writes back only when the provider grants write access.
 - Synchronizes Neovim clipboard registers with Android's `ClipboardManager` through the clipboard provider and private app storage; clipboard access uses Neovim's normal registers, not app buttons.
 - Sends soft-keyboard text, live IME composition updates, deletion, enter/tab and physical keyboard keys directly to Neovim through `nvim_input()`.
 - Uses the Android system keyboard and physical hardware keys directly. The editor occupies the full application content area without a floating shortcut toolbar or on-screen action buttons.
-- Sends tap, long-press drag, and swipe-wheel input through Neovim's `nvim_input_mouse()` API and enables Neovim mouse support by default.
+- Sends tap, long-press drag, and swipe-wheel input through Neovim's `nvim_input_mouse()` API using screen-grid coordinates for Neovim-managed floating-window composition, and respects Neovim mouse enable/disable events.
 - Processes every argument tuple in batched redraw events and redraws completed frames at Neovim's `flush` boundary.
 - Resizes Neovim's UI when the available Android view size changes, including when the soft keyboard appears.
 - Forwards Android window focus changes through Neovim's `nvim_ui_set_focus()` API.
@@ -27,7 +27,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 
 This is a real embedded Neovim UI, not a terminal emulator and not a screenshot of the splash screen. Neovim owns the editor state and emits screen-grid events; Android draws those cells.
 
-The renderer supports the global grid plus basic multigrid composition for normal and floating windows, 24-bit colors, common text attributes, Neovim block/vertical/horizontal cursor shapes with blinking metadata and a contrast outline, external command-line and popup-menu overlays, tap-to-position, long-press drag selection, and vertical swipe scrolling. It handles the `flush` redraw boundary. This is not yet a complete Neovim GUI: complex Unicode shaping, advanced floating-window blending and borders, detailed popup/cmdline highlight styling, special command-line character behavior, and full accessibility remain unfinished. The app stores Neovim configuration, data, state and cache under its private application files directory. Documents are opened from Android Files or another app using Open with, Edit, or Share. Neovim edits a private working copy and changes are synced back only when the source grants write permission; there is no in-app file browser or general shared-storage filesystem.
+The renderer supports the global grid plus basic multigrid composition for normal and floating windows, fractional Neovim-managed float positions, 24-bit colors, common text attributes, Neovim block/vertical/horizontal cursor shapes with blink timing and a contrast outline, external command-line and popup-menu overlays, nested command-line prompts, tap-to-position, long-press drag selection, and vertical swipe scrolling. It renders completed redraw batches at the `flush` boundary and handles Neovim's zero-argument busy, popup-hide, command-line-block-hide and mouse-mode events. This is not yet a complete Neovim GUI: complex Unicode shaping, advanced floating-window blending and borders, detailed popup/cmdline highlight styling, and full accessibility remain unfinished. The app stores Neovim configuration, data, state and cache under its private application files directory. Documents are opened from Android Files or another app using Open with, Edit, or Share. Neovim edits a private working copy and changes are synced back only when the source grants write permission; there is no in-app file browser or general shared-storage filesystem.
 
 ## Termux runtime direction
 
@@ -77,4 +77,4 @@ The minimum supported Android version is Android 9 (API 28). The native runtime 
 
 ## Validation
 
-The Neovim executable and initial input bootstrap were previously built and launched on the Android device. The current cursor renderer, multigrid composition, popup/cmdline overlays, toolbar removal, IME changes, clipboard bridge, document-intent import/save-back, runtime installer, and JNI lifecycle changes have **not** been built into a fresh APK or validated on-device. Static source review is not a substitute for that validation.
+The Neovim executable and initial input bootstrap were previously built and launched on the Android device. The current cursor renderer, fractional multigrid composition and screen-coordinate mouse routing, nested popup/cmdline overlays, toolbar removal, IME changes, clipboard bridge, document-intent import/save-back, runtime installer, and JNI lifecycle changes have **not** been built into a fresh APK or validated on-device. Static source review is not a substitute for that validation.
