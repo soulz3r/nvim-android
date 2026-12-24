@@ -1126,7 +1126,7 @@ public final class NvimInputView extends View {
     }
 
     private void drawCursor(Canvas canvas) {
-        if (!cursorVisible || cursorBusy) {
+        if (!cursorVisible || cursorBusy || commandLineVisible) {
             return;
         }
         Cell[][] cursorCells = grids.get(cursorGrid);
