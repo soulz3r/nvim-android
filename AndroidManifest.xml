@@ -19,7 +19,7 @@
         android:label="Neovim"
         android:icon="@drawable/neovim_mark"
         android:roundIcon="@drawable/neovim_mark"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:hasCode="true"
         android:extractNativeLibs="true">
