@@ -118,6 +118,7 @@ public final class NvimInputView extends View {
     private int currentModeIndex;
     private boolean cursorStyleEnabled;
     private boolean cursorVisible = true;
+    private boolean cursorBusy;
     private final Runnable cursorBlinkRunnable = new Runnable() {
         @Override
         public void run() {
@@ -362,6 +363,14 @@ public final class NvimInputView extends View {
                 if (args.size() >= 2) {
                     defineHighlight(asInt(args.get(0), 0), args.get(1));
                 }
+                break;
+            case "busy_start":
+                cursorBusy = true;
+                invalidate();
+                break;
+            case "busy_stop":
+                cursorBusy = false;
+                invalidate();
                 break;
             case "mode_info_set":
                 if (args.size() >= 2) {
@@ -651,7 +660,7 @@ public final class NvimInputView extends View {
         }
 
         Cell[][] cursorCells = grids.get(cursorGrid);
-        if (cursorVisible && cursorCells != null
+        if (cursorVisible && !cursorBusy && cursorCells != null
                 && cursorRow >= 0 && cursorRow < cursorCells.length
                 && cursorColumn >= 0 && cursorColumn < cursorCells[cursorRow].length) {
             Cell cell = cursorCells[cursorRow][cursorColumn];
