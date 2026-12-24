@@ -61,9 +61,15 @@ For a custom app identity, the bootstrap and every installable package must be b
 
 The initial bootstrap should stay small. Compilers, language servers, Python, Node.js, CMake, Ninja, and other development tools should be optional packages installed by the user, not bundled into the APK.
 
+## Licensing
+
+The Termux package repository does not have one blanket license for every file. Its build infrastructure outside the package recipe directories is Apache-2.0, while package build scripts and patches follow the license of the corresponding upstream package. Before redistributing a bootstrap or package repository, we must retain applicable notices and audit the licenses of the selected packages and patches. See the upstream [license file](https://github.com/termux/termux-packages/blob/748c1b7b6880b576b095830d0bdfb9790f107141/LICENSE.md).
+
 ## Current build-host blocker
 
 The current project builds on FreeBSD using Linuxulator to execute Android NDK Linux binaries. The standard Termux package build workflow is designed around its Linux build environment and Docker-based scripts. The existing Neovim cross-build does not provide that environment.
+
+The upstream maintainer documentation currently notes issues with the main-branch `build-bootstraps.sh` workflow and points maintainers to an experimental branch as a workaround. We should inspect and test that script at our pinned revision before relying on it; we must not blindly build production artifacts from an unreviewed workaround branch.
 
 Therefore, fetching the package source is safe and useful for inspection, but it does **not** mean we can build a working custom-prefix bootstrap on the current host yet. Before integrating it into `build.sh`, we must prove a reproducible package/bootstrap build path that works with the no-VM constraint. We must not silently fall back to the official `com.termux` repository because those packages are not relocatable to our app's private prefix.
 

@@ -30,10 +30,14 @@ fi
 
 current="$(git -C "$TERMUX_DIR" rev-parse HEAD 2>/dev/null || true)"
 if [[ "$current" != "$TERMUX_COMMIT" ]]; then
-    printf '[INFO] Checking out pinned Termux package source %s\n' "$TERMUX_COMMIT"
+    printf '[INFO] Fetching pinned Termux package source %s\n' "$TERMUX_COMMIT"
     git -C "$TERMUX_DIR" fetch --depth 1 origin "$TERMUX_COMMIT"
-    git -C "$TERMUX_DIR" checkout --detach "$TERMUX_COMMIT"
 fi
+
+# Restore tracked upstream files even when HEAD already matches the pin.
+# Project-specific changes belong in our patch overlay, never this checkout.
+git -C "$TERMUX_DIR" checkout --detach "$TERMUX_COMMIT"
+git -C "$TERMUX_DIR" reset --hard "$TERMUX_COMMIT"
 
 actual="$(git -C "$TERMUX_DIR" rev-parse HEAD)"
 [[ "$actual" == "$TERMUX_COMMIT" ]] || die "Expected $TERMUX_COMMIT, got $actual"
