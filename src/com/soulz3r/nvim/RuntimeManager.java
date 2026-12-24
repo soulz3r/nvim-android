@@ -26,27 +26,72 @@ public final class RuntimeManager {
     private final File activeFile;
     private final File lockFile;
     private final File legacyHome;
+    private final String applicationDataDirectory;
+    private final String legacyApplicationDataDirectory;
 
     public RuntimeManager(Context context) {
-        this(getAppFilesDirectory(context));
+        this(getAppFilesDirectory(context),
+                getApplicationDataDirectory(context),
+                getLegacyApplicationDataDirectory(context));
     }
 
     RuntimeManager(File files) {
+        this(files,
+                files == null || files.getParentFile() == null
+                        ? null : files.getParentFile().getAbsolutePath(),
+                null);
+    }
+
+    RuntimeManager(File files, String applicationDataDirectory,
+                   String legacyApplicationDataDirectory) {
         if (files == null || !files.isAbsolute()) {
             throw new IllegalArgumentException("App files directory must be absolute");
         }
+        requireAbsoluteDirectory(applicationDataDirectory, "Application data directory");
+        if (legacyApplicationDataDirectory != null
+                && !legacyApplicationDataDirectory.isEmpty()) {
+            requireAbsoluteDirectory(legacyApplicationDataDirectory,
+                    "Legacy application data directory");
+        }
+        this.applicationDataDirectory = applicationDataDirectory;
+        this.legacyApplicationDataDirectory = legacyApplicationDataDirectory;
         systemsDir=new File(files,"systems");
         activeFile=new File(systemsDir,"active-system");
         lockFile=new File(systemsDir,".runtime-manager.lock");
         legacyHome=new File(files,"home");
     }
 
-    private static File getAppFilesDirectory(Context context) {
+    private static Context getApplicationContext(Context context) {
         if (context == null) throw new IllegalArgumentException("Context must not be null");
         Context app=context.getApplicationContext();
-        File files=(app!=null?app:context).getFilesDir();
+        return app != null ? app : context;
+    }
+
+    private static File getAppFilesDirectory(Context context) {
+        File files=getApplicationContext(context).getFilesDir();
         if (files == null) throw new IllegalArgumentException("App files directory is unavailable");
         return files;
+    }
+
+    private static String getApplicationDataDirectory(Context context) {
+        Context app=getApplicationContext(context);
+        String dataDirectory=app.getApplicationInfo().dataDir;
+        if (dataDirectory == null || dataDirectory.isEmpty()) {
+            throw new IllegalArgumentException("Application data directory is unavailable");
+        }
+        return dataDirectory;
+    }
+
+    private static String getLegacyApplicationDataDirectory(Context context) {
+        Context app=getApplicationContext(context);
+        File legacy=new File("/data/data/" + app.getPackageName());
+        return legacy.isDirectory() ? legacy.getAbsolutePath() : null;
+    }
+
+    private static void requireAbsoluteDirectory(String path, String label) {
+        if (path == null || path.isEmpty() || !new File(path).isAbsolute()) {
+            throw new IllegalArgumentException(label + " must be an absolute path");
+        }
     }
 
     public synchronized SystemEnvironment prepareActiveSystem() throws IOException {
@@ -162,7 +207,8 @@ public final class RuntimeManager {
                 || !home.isDirectory() || !tmp.isDirectory()) {
             throw new IOException("System filesystem is incomplete: "+id);
         }
-        return new SystemEnvironment(id,name,root,prefix,home,tmp);
+        return new SystemEnvironment(id,name,root,prefix,home,tmp,
+                applicationDataDirectory,legacyApplicationDataDirectory);
     }
 
     private JSONObject readMetadata(File file,String expectedId) throws IOException {
@@ -299,6 +345,12 @@ public final class RuntimeManager {
             values.put("XDG_STATE_HOME", new File(homeDirectory, ".local/state").getAbsolutePath());
             values.put("XDG_CACHE_HOME", new File(homeDirectory, ".cache").getAbsolutePath());
             values.put("NVIM_ANDROID_CLIPBOARD_DIR", clipboardPath);
+            values.put("TERMUX_APP__DATA_DIR", applicationDataDirectory);
+            if (legacyApplicationDataDirectory != null
+                    && !legacyApplicationDataDirectory.isEmpty()) {
+                values.put("TERMUX_APP__LEGACY_DATA_DIR",
+                        legacyApplicationDataDirectory);
+            }
             values.put("LD_LIBRARY_PATH", "");
             values.put("LD_PRELOAD", termuxExec.isFile() ? termuxExec.getAbsolutePath() : "");
             String[] entries = new String[values.size()];
@@ -321,14 +373,20 @@ public final class RuntimeManager {
         public final File prefixDirectory;
         public final File homeDirectory;
         public final File temporaryDirectory;
+        public final String applicationDataDirectory;
+        public final String legacyApplicationDataDirectory;
 
-        private SystemEnvironment(String id,String name,File root,File prefix,File home,File tmp) {
+        private SystemEnvironment(String id,String name,File root,File prefix,File home,File tmp,
+                                  String applicationDataDirectory,
+                                  String legacyApplicationDataDirectory) {
             this.id=id;
             this.displayName=name;
             this.systemDirectory=root;
             this.prefixDirectory=prefix;
             this.homeDirectory=home;
             this.temporaryDirectory=tmp;
+            this.applicationDataDirectory=applicationDataDirectory;
+            this.legacyApplicationDataDirectory=legacyApplicationDataDirectory;
         }
     }
 }
