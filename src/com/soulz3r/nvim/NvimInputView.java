@@ -165,7 +165,6 @@ public final class NvimInputView extends View {
             synchronized (parserLock) {
                 appendAndDecode(copy);
             }
-            invalidate();
         });
     }
 
