@@ -50,7 +50,7 @@ The complete APK build supports FreeBSD with 64-bit Linuxulator and native Linux
 
 On FreeBSD, the Android NDK Linux host tools execute through Linuxulator. Use FreeBSD Bash, Git, CMake, Ninja, Java/JDK, zip, unzip, Python 3, Android SDK Platform 36, the project's extracted Build Tools, and a debug keystore. On Linux, use the standard Android SDK layout with Platform 36, Build Tools 36.0.0, and NDK 27.2.12479018, plus the same native build tools.
 
-The script defaults to the existing FreeBSD SDK layout or the standard Linux SDK layout. `ANDROID_HOME`, `ANDROID_NDK_HOME`, `ANDROID_BUILD_TOOLS`, `LINUX_BASH`, and `SERVER_PORT` can be overridden. FreeBSD downloads use `fetch`; Linux downloads use `curl`.
+The script defaults to the existing FreeBSD SDK layout or the standard Linux SDK layout. `ANDROID_HOME`, `ANDROID_NDK_HOME`, `ANDROID_BUILD_TOOLS`, `LINUX_BASH`, and `SERVER_PORT` can be overridden. FreeBSD downloads use `fetch`; Linux downloads use `curl`. For non-interactive signing, set `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`; the signing tool reads them from environment variables. When either is unset, local builds retain the normal interactive prompt. Do not commit passwords or release keystores.
 
 ## Build
 
