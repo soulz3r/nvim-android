@@ -49,6 +49,7 @@ public final class NvimInputView extends View {
     private static final int MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
     private static final int MAX_CONTAINER_ITEMS = 100000;
     private static final int MAX_GRID_CELLS = 262144;
+    private static final long MAX_TOTAL_GRID_CELLS = 1048576L;
 
     private static final class Cell {
         final String text;
@@ -723,6 +724,21 @@ public final class NvimInputView extends View {
     private void resizeGrid(int grid, int columns, int rows) {
         if (columns < 1 || rows < 1 || columns > 1000 || rows > 1000
                 || (long) columns * rows > MAX_GRID_CELLS) {
+            return;
+        }
+        long totalCells = (long) columns * rows;
+        for (Map.Entry<Integer, Cell[][]> entry : grids.entrySet()) {
+            if (entry.getKey() != grid) {
+                Cell[][] existing = entry.getValue();
+                if (existing.length > 0) {
+                    totalCells += (long) existing.length * existing[0].length;
+                }
+                if (totalCells > MAX_TOTAL_GRID_CELLS) {
+                    return;
+                }
+            }
+        }
+        if (totalCells > MAX_TOTAL_GRID_CELLS) {
             return;
         }
         Cell[][] old = grids.get(grid);
