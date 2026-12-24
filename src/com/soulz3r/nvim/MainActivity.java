@@ -5,10 +5,15 @@ import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
@@ -48,7 +53,8 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
-        FrameLayout root = new FrameLayout(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff171b22);
 
         /*
@@ -75,13 +81,91 @@ public final class MainActivity extends Activity {
         }
 
         inputView = new NvimInputView(this);
-        root.addView(inputView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(inputView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(createKeyBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
         setContentView(root);
         root.requestApplyInsets();
         inputView.requestFocus();
         startNeovim();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private HorizontalScrollView createKeyBar() {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        scroll.setBackgroundColor(0xff171b22);
+
+        LinearLayout keys = new LinearLayout(this);
+        keys.setOrientation(LinearLayout.HORIZONTAL);
+        keys.setGravity(Gravity.CENTER_VERTICAL);
+
+        addKeyButton(keys, "Esc", "<Esc>");
+        addKeyButton(keys, "Tab", "<Tab>");
+        addModifierButton(keys, "Ctrl", true);
+        addModifierButton(keys, "Alt", false);
+        addKeyButton(keys, "←", "<Left>");
+        addKeyButton(keys, "↓", "<Down>");
+        addKeyButton(keys, "↑", "<Up>");
+        addKeyButton(keys, "→", "<Right>");
+        addKeyButton(keys, "Home", "<Home>");
+        addKeyButton(keys, "End", "<End>");
+        addKeyButton(keys, "PgUp", "<PageUp>");
+        addKeyButton(keys, "PgDn", "<PageDown>");
+        addKeyButton(keys, "Del", "<Del>");
+
+        scroll.addView(keys, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        return scroll;
+    }
+
+    private void addKeyButton(LinearLayout parent, String label, String key) {
+        Button button = createKeyButton(label);
+        button.setOnClickListener(view -> inputView.sendToolbarKey(key));
+        addKeyButtonView(parent, button);
+    }
+
+    private void addModifierButton(LinearLayout parent, String label, boolean control) {
+        Button button = createKeyButton(label);
+        button.setAlpha(0.65f);
+        button.setOnClickListener(view -> {
+            boolean enabled = control
+                    ? inputView.toggleControlModifier()
+                    : inputView.toggleAltModifier();
+            button.setAlpha(enabled ? 1f : 0.65f);
+        });
+        addKeyButtonView(parent, button);
+    }
+
+    private Button createKeyButton(String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(12f);
+        button.setTextColor(Color.rgb(220, 226, 235));
+        button.setMinWidth(dp(44));
+        button.setMinimumHeight(dp(40));
+        button.setPadding(dp(8), 0, dp(8), 0);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xff28313d);
+        background.setCornerRadius(dp(6));
+        button.setBackground(background);
+        button.setStateListAnimator(null);
+        return button;
+    }
+
+    private void addKeyButtonView(LinearLayout parent, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        params.setMargins(dp(3), dp(3), dp(3), dp(3));
+        parent.addView(button, params);
     }
 
     private void startNeovim() {
