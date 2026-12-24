@@ -11,7 +11,6 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Menu;
-import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -1595,11 +1594,11 @@ public final class NvimInputView extends View {
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
-                    return send("\\"+y");
+                    return send("\"+y");
                 case 2:
-                    return send("\\"+d");
+                    return send("\"+d");
                 case 3:
-                    return send("\\"+p");
+                    return send("\"+p");
                 case 4:
                     return send("<Esc>ggVG");
                 default:
