@@ -52,12 +52,13 @@ jobs:
             -classpath "$ANDROID_HOME/platforms/android-36/android.jar" \
             -d build/classes "${sources[@]}"
 
-      - name: Test versioned Neovim patch series
+      - name: Test versioned upstream source overlays
         shell: bash
         run: |
           set -euo pipefail
           bash -n build.sh scripts/fetch-neovim.sh scripts/fetch-termux-packages.sh
           python3 -m py_compile patches/neovim/0.13.0/apply.py
+          python3 -m py_compile patches/termux-packages/748c1b7b6880b576b095830d0bdfb9790f107141/apply.py
           python3 -m unittest discover -s tests/python -p 'test_*.py' -v
 
       - name: Test RuntimeManager filesystem and environment
