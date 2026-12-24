@@ -1092,6 +1092,9 @@ public final class NvimInputView extends View {
         fillPaint.setColor(0xff202833);
         canvas.drawRect(popupLeft, popupTop, popupLeft + popupWidth,
                 popupTop + popupHeight, fillPaint);
+        int popupSave = canvas.save();
+        canvas.clipRect(popupLeft, popupTop,
+                popupLeft + popupWidth, popupTop + popupHeight);
         textPaint.setFakeBoldText(false);
         textPaint.setTextSkewX(0f);
         for (int visible = 0; visible < visibleCount; visible++) {
@@ -1118,6 +1121,7 @@ public final class NvimInputView extends View {
                 canvas.drawText(item.menu, x, baseline, textPaint);
             }
         }
+        canvas.restoreToCount(popupSave);
     }
 
     private void drawGrid(Canvas canvas, int grid, int originColumn,
