@@ -342,6 +342,8 @@ prepare_assets() {
   rm -rf "$ASSETS" "$APK_EXTRA"
   mkdir -p "$ASSETS/neovim" "$APK_EXTRA/lib/$ABI"
   cp -R "$NVIM_SRC/runtime" "$ASSETS/neovim/runtime"
+  mkdir -p "$ASSETS/neovim"
+  cp "$ROOT/runtime/nvim_android_clipboard.lua" "$ASSETS/neovim/clipboard.lua"
   cp "$NVIM_BUILD/bin/nvim" "$APK_EXTRA/lib/$ABI/libnvim.so"
   cp "$BUILD/native/libnvim_android.so" "$APK_EXTRA/lib/$ABI/"
   chmod 755 "$APK_EXTRA/lib/$ABI/libnvim.so"

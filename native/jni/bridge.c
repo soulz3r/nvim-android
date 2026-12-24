@@ -78,10 +78,11 @@ static char **build_child_environment(const char *runtime, const char *home,
                                       const char *xdg_config,
                                       const char *xdg_data,
                                       const char *xdg_state,
-                                      const char *xdg_cache) {
+                                      const char *xdg_cache,
+                                      const char *clipboard_directory) {
   static const char *const overridden_keys[] = {
     "VIMRUNTIME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-    "XDG_STATE_HOME", "XDG_CACHE_HOME"
+    "XDG_STATE_HOME", "XDG_CACHE_HOME", "NVIM_ANDROID_CLIPBOARD_DIR"
   };
   const size_t override_count =
       sizeof(overridden_keys) / sizeof(overridden_keys[0]);
@@ -119,7 +120,8 @@ static char **build_child_environment(const char *runtime, const char *home,
   }
 
   const char *values[] = {
-    runtime, home, xdg_config, xdg_data, xdg_state, xdg_cache
+    runtime, home, xdg_config, xdg_data, xdg_state, xdg_cache,
+    clipboard_directory
   };
   for (size_t index = 0; index < override_count; ++index) {
     environment[destination] =
@@ -411,13 +413,15 @@ static void stop_nvim(void) {
 JNIEXPORT jstring JNICALL
 Java_com_soulz3r_nvim_MainActivity_nativeStart(
     JNIEnv *env, jobject activity, jstring executable, jstring runtime,
-    jstring home_directory) {
+    jstring home_directory, jstring clipboard_directory) {
   stop_nvim();
 
   const char *exe = (*env)->GetStringUTFChars(env, executable, NULL);
   const char *rtp = (*env)->GetStringUTFChars(env, runtime, NULL);
   const char *home = (*env)->GetStringUTFChars(env, home_directory, NULL);
-  if (exe == NULL || rtp == NULL || home == NULL) {
+  const char *clipboard = (*env)->GetStringUTFChars(
+      env, clipboard_directory, NULL);
+  if (exe == NULL || rtp == NULL || home == NULL || clipboard == NULL) {
     if (exe != NULL) {
       (*env)->ReleaseStringUTFChars(env, executable, exe);
     }
@@ -426,6 +430,9 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     }
     if (home != NULL) {
       (*env)->ReleaseStringUTFChars(env, home_directory, home);
+    }
+    if (clipboard != NULL) {
+      (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
     }
     return (*env)->NewStringUTF(env, "Could not read Neovim paths");
   }
@@ -438,6 +445,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     (*env)->ReleaseStringUTFChars(env, executable, exe);
     (*env)->ReleaseStringUTFChars(env, runtime, rtp);
     (*env)->ReleaseStringUTFChars(env, home_directory, home);
+    (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
     return (*env)->NewStringUTF(env, "Missing Android Neovim data callback");
   }
   java_activity = (*env)->NewGlobalRef(env, activity);
@@ -446,6 +454,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     (*env)->ReleaseStringUTFChars(env, executable, exe);
     (*env)->ReleaseStringUTFChars(env, runtime, rtp);
     (*env)->ReleaseStringUTFChars(env, home_directory, home);
+    (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
     return (*env)->NewStringUTF(env, "Could not retain Android activity");
   }
 
@@ -512,7 +521,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   }
 
   child_environment = build_child_environment(
-      rtp, home, xdg_config, xdg_data, xdg_state, xdg_cache);
+      rtp, home, xdg_config, xdg_data, xdg_state, xdg_cache, clipboard);
   if (child_environment == NULL) {
     error = ENOMEM;
     goto fail;
@@ -534,6 +543,8 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     (char *)exe, (char *)"--embed",
     (char *)"--cmd", (char *)"set mouse=a",
     (char *)"--cmd", cd_command,
+    (char *)"--cmd",
+    (char *)"lua local p=vim.env.NVIM_ANDROID_CLIPBOARD_DIR .. '/provider.lua'; if vim.fn.filereadable(p)==1 then dofile(p) end",
     NULL
   };
   error = posix_spawn(&nvim_pid, exe, &actions, NULL, argv, child_environment);
@@ -567,6 +578,7 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   (*env)->ReleaseStringUTFChars(env, executable, exe);
   (*env)->ReleaseStringUTFChars(env, runtime, rtp);
   (*env)->ReleaseStringUTFChars(env, home_directory, home);
+  (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
   return (*env)->NewStringUTF(env, "Neovim process started");
 fail:
   free_environment(child_environment);
@@ -582,6 +594,7 @@ fail:
   (*env)->ReleaseStringUTFChars(env, executable, exe);
   (*env)->ReleaseStringUTFChars(env, runtime, rtp);
   (*env)->ReleaseStringUTFChars(env, home_directory, home);
+  (*env)->ReleaseStringUTFChars(env, clipboard_directory, clipboard);
   char message[160];
   (void)snprintf(message, sizeof(message),
                  "Neovim startup failed (%d): %s", error, strerror(error));
