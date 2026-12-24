@@ -1718,6 +1718,12 @@ public final class NvimInputView extends View {
         resetCursorBlink();
     }
 
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(cursorBlinkRunnable);
+        super.onDetachedFromWindow();
+    }
+
     private static final class NeedMoreData extends Exception {
         private static final long serialVersionUID = 1L;
     }
