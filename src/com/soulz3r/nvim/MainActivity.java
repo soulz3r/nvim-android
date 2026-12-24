@@ -334,7 +334,8 @@ public final class MainActivity extends Activity {
                 throw new IOException("Could not create private document workspace");
             }
             String displayName = queryDisplayName(uri);
-            String safeName = displayName.replaceAll("[/\\\\\\p{Cntrl}]", "_");
+            String safeName = displayName.replace('/', '_')
+                    .replace('\\\\', '_').replaceAll("\\\\p{Cntrl}", "_");
             if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
                 safeName = "document";
             }

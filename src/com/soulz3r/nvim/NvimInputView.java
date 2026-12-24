@@ -1413,17 +1413,7 @@ public final class NvimInputView extends View {
         if (command == null || command.isEmpty()) {
             return false;
         }
-        boolean previousControl = controlModifier;
-        boolean previousAlt = altModifier;
-        controlModifier = false;
-        altModifier = false;
-        boolean result = send("<Esc>");
-        if (result) {
-            result = sendText(":" + command + "\n");
-        }
-        controlModifier = previousControl;
-        altModifier = previousAlt;
-        return result;
+        return send("<Esc>") && sendText(":" + command + "\n");
     }
 
     private boolean send(String value) {
