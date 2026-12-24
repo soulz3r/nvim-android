@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - v0.0.3
   pull_request:
     branches:
       - main
+      - v0.0.3
   workflow_dispatch:
 
 permissions:
@@ -125,5 +127,5 @@ jobs:
             -I "$ANDROID_JAR" \
             -R build/resources.zip \
             --auto-add-overlay \
-            --version-code 2 \
-            --version-name 0.0.2
+            --version-code 3 \
+            --version-name 0.0.3
