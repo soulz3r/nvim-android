@@ -9,6 +9,7 @@ local keys = {
   "HOME",
   "TMPDIR",
   "PATH",
+  "SHELL",
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
 }
