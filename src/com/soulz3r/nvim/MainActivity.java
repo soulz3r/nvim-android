@@ -2,8 +2,12 @@ package com.soulz3r.nvim;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
@@ -36,8 +40,38 @@ public final class MainActivity extends Activity {
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xff171b22);
+
+        /*
+         * Android 15+ enforces edge-to-edge for apps targeting API 35+.
+         * Keep the editor inside the usable area and explicitly account for
+         * both system bars and the IME. The child view's measured size then
+         * drives nvim_ui_try_resize whenever the keyboard opens or closes.
+         */
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                int safeTypes = WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout();
+                android.graphics.Insets safe = insets.getInsets(safeTypes);
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+
+                view.setPadding(
+                        safe.left,
+                        safe.top,
+                        safe.right,
+                        Math.max(safe.bottom, ime.bottom));
+                return insets;
+            });
+        }
+
         inputView = new NvimInputView(this);
-        setContentView(inputView);
+        root.addView(inputView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        root.requestApplyInsets();
         inputView.requestFocus();
         startNeovim();
     }
