@@ -81,8 +81,8 @@ public final class NvimInputView extends View {
     }
 
     private static final class GridPosition {
-        int row;
-        int column;
+        float row;
+        float column;
         int compIndex;
         boolean floating;
         boolean visible = true;
@@ -287,11 +287,11 @@ public final class NvimInputView extends View {
                     return byComposition;
                 }
             } else {
-                int byRow = Integer.compare(a.row, b.row);
+                int byRow = Float.compare(a.row, b.row);
                 if (byRow != 0) {
                     return byRow;
                 }
-                int byColumn = Integer.compare(a.column, b.column);
+                int byColumn = Float.compare(a.column, b.column);
                 if (byColumn != 0) {
                     return byColumn;
                 }
@@ -620,8 +620,8 @@ public final class NvimInputView extends View {
                     int grid = asInt(args.get(0), -1);
                     GridPosition position = gridPositions.computeIfAbsent(
                             grid, ignored -> new GridPosition());
-                    position.row = asInt(args.get(2), 0);
-                    position.column = asInt(args.get(3), 0);
+                    position.row = asFloat(args.get(2), 0f);
+                    position.column = asFloat(args.get(3), 0f);
                     position.floating = false;
                     position.visible = true;
                 }
@@ -632,8 +632,8 @@ public final class NvimInputView extends View {
                     GridPosition position = gridPositions.computeIfAbsent(
                             grid, ignored -> new GridPosition());
                     position.compIndex = asInt(args.get(8), 0);
-                    position.row = asInt(args.get(9), 0);
-                    position.column = asInt(args.get(10), 0);
+                    position.row = asFloat(args.get(9), 0f);
+                    position.column = asFloat(args.get(10), 0f);
                     position.floating = true;
                     position.visible = true;
                 }
@@ -643,8 +643,8 @@ public final class NvimInputView extends View {
                     int grid = asInt(args.get(0), -1);
                     GridPosition position = gridPositions.computeIfAbsent(
                             grid, ignored -> new GridPosition());
-                    position.row = asInt(args.get(1), 0);
-                    position.column = 0;
+                    position.row = asFloat(args.get(1), 0f);
+                    position.column = 0f;
                     position.compIndex = asInt(args.get(5), 0);
                     position.floating = true;
                     position.visible = true;
@@ -963,6 +963,10 @@ public final class NvimInputView extends View {
         return value instanceof Number ? ((Number) value).intValue() : fallback;
     }
 
+    private static float asFloat(Object value, float fallback) {
+        return value instanceof Number ? ((Number) value).floatValue() : fallback;
+    }
+
     private static boolean asBoolean(Object value) {
         return value instanceof Boolean && (Boolean) value;
     }
@@ -1210,8 +1214,8 @@ public final class NvimInputView extends View {
         canvas.restoreToCount(popupSave);
     }
 
-    private void drawGrid(Canvas canvas, int grid, int originColumn,
-                          int originRow, boolean opaqueBackground) {
+    private void drawGrid(Canvas canvas, int grid, float originColumn,
+                          float originRow, boolean opaqueBackground) {
         Cell[][] cells = grids.get(grid);
         if (cells == null || cells.length == 0 || cells[0].length == 0) {
             return;
@@ -1311,8 +1315,8 @@ public final class NvimInputView extends View {
             return;
         }
         int column = Math.max(0, Math.min(cursorCells[row].length - 1, cursorColumn));
-        int originRow = position == null ? 0 : position.row;
-        int originColumn = position == null ? 0 : position.column;
+        float originRow = position == null ? 0f : position.row;
+        float originColumn = position == null ? 0f : position.column;
         Cell cell = cursorCells[row][column];
         Highlight cellStyle = highlights.get(cell.highlight);
 
