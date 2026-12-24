@@ -42,6 +42,99 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   return JNI_VERSION_1_6;
 }
 
+static int environment_key_matches(const char *entry, const char *key) {
+  size_t length = strlen(key);
+  return strncmp(entry, key, length) == 0 && entry[length] == '=';
+}
+
+static char *make_environment_entry(const char *key, const char *value) {
+  size_t key_length = strlen(key);
+  size_t value_length = strlen(value);
+  if (key_length > SIZE_MAX - value_length - 2U) {
+    return NULL;
+  }
+
+  char *entry = malloc(key_length + value_length + 2U);
+  if (entry == NULL) {
+    return NULL;
+  }
+  memcpy(entry, key, key_length);
+  entry[key_length] = '=';
+  memcpy(entry + key_length + 1U, value, value_length + 1U);
+  return entry;
+}
+
+static void free_environment(char **environment) {
+  if (environment == NULL) {
+    return;
+  }
+  for (size_t index = 0; environment[index] != NULL; ++index) {
+    free(environment[index]);
+  }
+  free(environment);
+}
+
+static char **build_child_environment(const char *runtime, const char *home,
+                                      const char *xdg_config,
+                                      const char *xdg_data,
+                                      const char *xdg_state,
+                                      const char *xdg_cache) {
+  static const char *const overridden_keys[] = {
+    "VIMRUNTIME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+    "XDG_STATE_HOME", "XDG_CACHE_HOME"
+  };
+  const size_t override_count =
+      sizeof(overridden_keys) / sizeof(overridden_keys[0]);
+
+  size_t source_count = 0;
+  while (environ[source_count] != NULL) {
+    ++source_count;
+  }
+
+  char **environment = calloc(source_count + override_count + 1U,
+                              sizeof(*environment));
+  if (environment == NULL) {
+    return NULL;
+  }
+
+  size_t destination = 0;
+  for (size_t index = 0; index < source_count; ++index) {
+    int overridden = 0;
+    for (size_t key = 0; key < override_count; ++key) {
+      if (environment_key_matches(environ[index], overridden_keys[key])) {
+        overridden = 1;
+        break;
+      }
+    }
+    if (overridden) {
+      continue;
+    }
+
+    environment[destination] = strdup(environ[index]);
+    if (environment[destination] == NULL) {
+      free_environment(environment);
+      return NULL;
+    }
+    ++destination;
+  }
+
+  const char *values[] = {
+    runtime, home, xdg_config, xdg_data, xdg_state, xdg_cache
+  };
+  for (size_t index = 0; index < override_count; ++index) {
+    environment[destination] =
+        make_environment_entry(overridden_keys[index], values[index]);
+    if (environment[destination] == NULL) {
+      free_environment(environment);
+      return NULL;
+    }
+    ++destination;
+  }
+
+  environment[destination] = NULL;
+  return environment;
+}
+
 static void close_fd(int *fd) {
   if (*fd >= 0) {
     (void)close(*fd);
@@ -357,6 +450,8 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   posix_spawn_file_actions_t actions;
   int actions_ready = 0;
   int error = 0;
+  char **child_environment = NULL;
+  char *cd_command = NULL;
 
   if (pipe2(to_child, O_CLOEXEC) != 0 || pipe2(from_child, O_CLOEXEC) != 0) {
     error = errno;
@@ -394,29 +489,52 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
     goto fail;
   }
 
+  char xdg_config[4096];
+  char xdg_data[4096];
+  char xdg_state[4096];
+  char xdg_cache[4096];
+  if (snprintf(xdg_config, sizeof(xdg_config), "%s/.config", home)
+          >= (int)sizeof(xdg_config)
+      || snprintf(xdg_data, sizeof(xdg_data), "%s/.local/share", home)
+          >= (int)sizeof(xdg_data)
+      || snprintf(xdg_state, sizeof(xdg_state), "%s/.local/state", home)
+          >= (int)sizeof(xdg_state)
+      || snprintf(xdg_cache, sizeof(xdg_cache), "%s/.cache", home)
+          >= (int)sizeof(xdg_cache)) {
+    error = ENAMETOOLONG;
+    goto fail;
+  }
+
+  child_environment = build_child_environment(
+      rtp, home, xdg_config, xdg_data, xdg_state, xdg_cache);
+  if (child_environment == NULL) {
+    error = ENOMEM;
+    goto fail;
+  }
+
+  size_t home_length = strlen(home);
+  if (home_length > SIZE_MAX - sizeof("cd ")) {
+    error = ENAMETOOLONG;
+    goto fail;
+  }
+  cd_command = malloc(home_length + sizeof("cd "));
+  if (cd_command == NULL) {
+    error = ENOMEM;
+    goto fail;
+  }
+  (void)snprintf(cd_command, home_length + sizeof("cd "), "cd %s", home);
+
   char *const argv[] = {
     (char *)exe, (char *)"--embed",
-    (char *)"--cmd", (char *)"set mouse=a", NULL
+    (char *)"--cmd", (char *)"set mouse=a",
+    (char *)"--cmd", cd_command,
+    NULL
   };
-  if (setenv("VIMRUNTIME", rtp, 1) != 0
-      || setenv("HOME", home, 1) != 0) {
-    error = errno;
-    goto fail;
-  }
-  char xdg_path[4096];
-  if (snprintf(xdg_path, sizeof(xdg_path), "%s/.config", home) >= (int)sizeof(xdg_path)
-      || setenv("XDG_CONFIG_HOME", xdg_path, 1) != 0
-      || snprintf(xdg_path, sizeof(xdg_path), "%s/.local/share", home) >= (int)sizeof(xdg_path)
-      || setenv("XDG_DATA_HOME", xdg_path, 1) != 0
-      || snprintf(xdg_path, sizeof(xdg_path), "%s/.local/state", home) >= (int)sizeof(xdg_path)
-      || setenv("XDG_STATE_HOME", xdg_path, 1) != 0
-      || snprintf(xdg_path, sizeof(xdg_path), "%s/.cache", home) >= (int)sizeof(xdg_path)
-      || setenv("XDG_CACHE_HOME", xdg_path, 1) != 0
-      || chdir(home) != 0) {
-    error = errno != 0 ? errno : ENAMETOOLONG;
-    goto fail;
-  }
-  error = posix_spawn(&nvim_pid, exe, &actions, NULL, argv, environ);
+  error = posix_spawn(&nvim_pid, exe, &actions, NULL, argv, child_environment);
+  free_environment(child_environment);
+  child_environment = NULL;
+  free(cd_command);
+  cd_command = NULL;
   if (error != 0) {
     nvim_pid = -1;
     goto fail;
@@ -445,6 +563,8 @@ Java_com_soulz3r_nvim_MainActivity_nativeStart(
   (*env)->ReleaseStringUTFChars(env, home_directory, home);
   return (*env)->NewStringUTF(env, "Neovim process started");
 fail:
+  free_environment(child_environment);
+  free(cd_command);
   if (actions_ready) {
     (void)posix_spawn_file_actions_destroy(&actions);
   }
