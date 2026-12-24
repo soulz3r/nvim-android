@@ -162,7 +162,7 @@ public final class NvimInputView extends View {
         @Override
         public void run() {
             CursorStyle style = cursorStyles.get(currentModeIndex);
-            if (!cursorStyleEnabled || style == null
+            if (!cursorStyleEnabled || cursorBusy || style == null
                     || style.blinkOn <= 0 || style.blinkOff <= 0) {
                 cursorVisible = true;
                 invalidate();
@@ -510,11 +510,13 @@ public final class NvimInputView extends View {
                 break;
             case "busy_start":
                 cursorBusy = true;
+                removeCallbacks(cursorBlinkRunnable);
+                cursorVisible = true;
                 invalidate();
                 break;
             case "busy_stop":
                 cursorBusy = false;
-                invalidate();
+                resetCursorBlink();
                 break;
             case "popupmenu_show":
                 if (args.size() >= 5 && args.get(0) instanceof List) {
@@ -866,7 +868,7 @@ public final class NvimInputView extends View {
         removeCallbacks(cursorBlinkRunnable);
         cursorVisible = true;
         CursorStyle style = cursorStyles.get(currentModeIndex);
-        if (cursorStyleEnabled && style != null
+        if (cursorStyleEnabled && !cursorBusy && style != null
                 && style.blinkOn > 0 && style.blinkOff > 0) {
             postDelayed(cursorBlinkRunnable, style.blinkWait);
         }
