@@ -335,7 +335,7 @@ public final class MainActivity extends Activity {
             }
             String displayName = queryDisplayName(uri);
             String safeName = displayName.replace('/', '_')
-                    .replace('\\\\', '_').replaceAll("\\\\p{Cntrl}", "_");
+                    .replace('\\', '_').replaceAll("\\p{Cntrl}", "_");
             if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
                 safeName = "document";
             }
