@@ -2,7 +2,14 @@ package com.soulz3r.nvim;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
+import android.os.FileObserver;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.graphics.Color;
@@ -22,6 +29,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
@@ -37,6 +45,13 @@ public final class MainActivity extends Activity {
     private volatile boolean nvimStarted;
     private long lastBackPressUptime;
     private static final long BACK_EXIT_INTERVAL_MS = 1800L;
+    private static final int OPEN_DOCUMENT_REQUEST = 1001;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncDocumentRunnable = this::syncDocumentToUri;
+    private Uri currentDocumentUri;
+    private File currentDocumentFile;
+    private FileObserver documentObserver;
+    private String pendingOpenPath;
 
     private native String nativeStart(String executable, String runtime, String homeDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
@@ -88,6 +103,7 @@ public final class MainActivity extends Activity {
         setContentView(root);
         root.requestApplyInsets();
         inputView.requestFocus();
+        restoreDocumentState();
         startNeovim();
     }
 
@@ -105,6 +121,8 @@ public final class MainActivity extends Activity {
         keys.setOrientation(LinearLayout.HORIZONTAL);
         keys.setGravity(Gravity.CENTER_VERTICAL);
 
+        addActionButton(keys, "Open", this::openDocument);
+        addActionButton(keys, "Save", this::saveDocument);
         addKeyButton(keys, "Esc", "<Esc>");
         addKeyButton(keys, "Tab", "<Tab>");
         addModifierButton(keys, "Ctrl", true);
@@ -123,6 +141,208 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return scroll;
+    }
+
+    private void addActionButton(LinearLayout parent, String label, Runnable action) {
+        Button button = createKeyButton(label);
+        button.setOnClickListener(view -> action.run());
+        addKeyButtonView(parent, button);
+    }
+
+    private void openDocument() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, OPEN_DOCUMENT_REQUEST);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != OPEN_DOCUMENT_REQUEST || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+
+        Uri uri = data.getData();
+        int grantFlags = data.getFlags()
+                & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            getContentResolver().takePersistableUriPermission(uri, grantFlags);
+        } catch (SecurityException ignored) {
+            // Some document providers grant access only for the current activity.
+        }
+
+        try {
+            File directory = new File(getFilesDir(), "documents");
+            if (!directory.isDirectory() && !directory.mkdirs()) {
+                throw new IOException("Could not create private documents directory");
+            }
+            String displayName = queryDisplayName(uri);
+            String safeName = displayName.replaceAll("[^A-Za-z0-9._-]", "_");
+            if (safeName.isEmpty()) {
+                safeName = "document";
+            }
+            File localFile = new File(directory,
+                    System.currentTimeMillis() + "-" + safeName);
+            try (InputStream input = getContentResolver().openInputStream(uri);
+                 OutputStream output = new FileOutputStream(localFile)) {
+                if (input == null) {
+                    throw new IOException("Document provider returned no input stream");
+                }
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+            }
+
+            currentDocumentUri = uri;
+            currentDocumentFile = localFile;
+            getPreferences(MODE_PRIVATE).edit()
+                    .putString("document_uri", uri.toString())
+                    .putString("document_path", localFile.getAbsolutePath())
+                    .apply();
+            watchDocumentFile();
+            if (nvimStarted) {
+                openPathInNeovim(localFile.getAbsolutePath());
+            } else {
+                pendingOpenPath = localFile.getAbsolutePath();
+            }
+        } catch (Exception error) {
+            Toast.makeText(this, "Could not open document: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    String name = cursor.getString(index);
+                    if (name != null && !name.isEmpty()) {
+                        return name;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to the provider's last path segment.
+        }
+        String fallback = uri.getLastPathSegment();
+        return fallback == null || fallback.isEmpty() ? "document" : fallback;
+    }
+
+    private void restoreDocumentState() {
+        String uriText = getPreferences(MODE_PRIVATE).getString("document_uri", null);
+        String path = getPreferences(MODE_PRIVATE).getString("document_path", null);
+        if (uriText == null || path == null) {
+            return;
+        }
+        File file = new File(path);
+        if (!file.isFile()) {
+            return;
+        }
+        Uri uri = Uri.parse(uriText);
+        boolean hasRead = false;
+        boolean hasWrite = false;
+        for (android.content.UriPermission permission
+                : getContentResolver().getPersistedUriPermissions()) {
+            if (uri.equals(permission.getUri())) {
+                hasRead = permission.isReadPermission();
+                hasWrite = permission.isWritePermission();
+                break;
+            }
+        }
+        if (!hasRead) {
+            return;
+        }
+        currentDocumentUri = uri;
+        currentDocumentFile = file;
+        pendingOpenPath = file.getAbsolutePath();
+        watchDocumentFile();
+        if (!hasWrite) {
+            Toast.makeText(this, "This document is read-only in its provider",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openPathInNeovim(String path) {
+        String quoted = path.replace("'", "''");
+        if (!inputView.sendCommand("execute 'edit ' . fnameescape('" + quoted + "')")) {
+            Toast.makeText(this, "Could not send the file path to Neovim",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void saveDocument() {
+        if (currentDocumentUri == null || currentDocumentFile == null) {
+            Toast.makeText(this, "Open a document first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!nvimStarted || !inputView.sendCommand("write")) {
+            Toast.makeText(this, "Neovim is not ready to save", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        mainHandler.removeCallbacks(syncDocumentRunnable);
+        mainHandler.postDelayed(syncDocumentRunnable, 500L);
+    }
+
+    private void watchDocumentFile() {
+        if (documentObserver != null) {
+            documentObserver.stopWatching();
+            documentObserver = null;
+        }
+        if (currentDocumentFile == null) {
+            return;
+        }
+        File parent = currentDocumentFile.getParentFile();
+        if (parent == null) {
+            return;
+        }
+        String targetName = currentDocumentFile.getName();
+        documentObserver = new FileObserver(parent.getAbsolutePath(),
+                FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO
+                        | FileObserver.CREATE | FileObserver.MODIFY) {
+            @Override
+            public void onEvent(int event, String path) {
+                if (path == null || targetName.equals(path)) {
+                    mainHandler.removeCallbacks(syncDocumentRunnable);
+                    mainHandler.postDelayed(syncDocumentRunnable, 450L);
+                }
+            }
+        };
+        documentObserver.startWatching();
+    }
+
+    private void syncDocumentToUri() {
+        if (currentDocumentUri == null || currentDocumentFile == null
+                || !currentDocumentFile.isFile()) {
+            return;
+        }
+        try (InputStream input = new FileInputStream(currentDocumentFile);
+             OutputStream output = getContentResolver().openOutputStream(
+                     currentDocumentUri, "wt")) {
+            if (output == null) {
+                throw new IOException("Document provider returned no output stream");
+            }
+            byte[] buffer = new byte[16384];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            output.flush();
+        } catch (Exception error) {
+            Toast.makeText(this, "Could not save document: " + error.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void addKeyButton(LinearLayout parent, String label, String key) {
@@ -214,6 +434,10 @@ public final class MainActivity extends Activity {
                         inputView.setUiSizeSink(this::nativeUiAttach);
                         inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
+                        if (pendingOpenPath != null) {
+                            openPathInNeovim(pendingOpenPath);
+                            pendingOpenPath = null;
+                        }
                         nativeUiFocus(hasWindowFocus());
                         showSystemKeyboard();
                     } else {
@@ -472,6 +696,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        mainHandler.removeCallbacks(syncDocumentRunnable);
+        if (documentObserver != null) {
+            documentObserver.stopWatching();
+            documentObserver = null;
+        }
         synchronized (nativeLock) {
             nativeStop();
         }

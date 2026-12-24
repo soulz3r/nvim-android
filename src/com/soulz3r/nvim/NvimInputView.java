@@ -1292,7 +1292,7 @@ public final class NvimInputView extends View {
         send(output.toString());
     }
 
-    private void sendText(String value) {
+    private boolean sendText(String value) {
         StringBuilder output = new StringBuilder(value.length());
         for (int offset = 0; offset < value.length();) {
             int codePoint = value.codePointAt(offset);
@@ -1329,11 +1329,25 @@ public final class NvimInputView extends View {
                     break;
             }
         }
-        send(output.toString());
+        return send(output.toString());
     }
 
     public boolean sendEscape() {
         return send("<Esc>");
+    }
+
+    public boolean sendCommand(String command) {
+        if (command == null || command.isEmpty()) {
+            return false;
+        }
+        boolean previousControl = controlModifier;
+        boolean previousAlt = altModifier;
+        controlModifier = false;
+        altModifier = false;
+        boolean result = sendText(":" + command + "\n");
+        controlModifier = previousControl;
+        altModifier = previousAlt;
+        return result;
     }
 
     private boolean send(String value) {
