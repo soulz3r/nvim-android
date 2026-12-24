@@ -955,9 +955,10 @@ public final class NvimInputView extends View {
         }
 
         GridPosition cursorPosition = gridPositions.get(cursorGrid);
-        boolean cursorInFloat = cursorGrid != 1
-                && cursorPosition != null && cursorPosition.floating;
-        if (!cursorInFloat) {
+        boolean cursorInVisibleFloat = cursorGrid != 1
+                && cursorPosition != null
+                && cursorPosition.visible && cursorPosition.floating;
+        if (!cursorInVisibleFloat) {
             drawCursor(canvas);
         }
 
@@ -965,10 +966,12 @@ public final class NvimInputView extends View {
             GridPosition position = gridPositions.get(grid);
             if (position != null && position.visible && position.floating) {
                 drawGrid(canvas, grid, position.column, position.row, true);
+                if (grid == cursorGrid) {
+                    // Keep the cursor inside its own float's compindex layer.
+                    // Later floating windows must be allowed to cover it.
+                    drawCursor(canvas);
+                }
             }
-        }
-        if (cursorInFloat) {
-            drawCursor(canvas);
         }
         drawCommandLine(canvas);
         drawPopupMenu(canvas);
