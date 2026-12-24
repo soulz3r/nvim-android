@@ -349,8 +349,15 @@ package_apk() {
   (cd "$APK_EXTRA" && zip -q -r "$UNSIGNED" lib)
   "$ZIPALIGN" -f -v 4 "$UNSIGNED" "$ALIGNED"
   "$ZIPALIGN" -c -v 4 "$ALIGNED"
+  local signing_args=()
+  if [[ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
+    signing_args+=(--ks-pass env:ANDROID_KEYSTORE_PASSWORD)
+  fi
+  if [[ -n "${ANDROID_KEY_PASSWORD:-}" ]]; then
+    signing_args+=(--key-pass env:ANDROID_KEY_PASSWORD)
+  fi
   "$LINUX_BASH" "$APKSIGNER" sign --ks "$KEYSTORE" \
-    --ks-key-alias nvim --out "$SIGNED" "$ALIGNED"
+    --ks-key-alias nvim "${signing_args[@]}" --out "$SIGNED" "$ALIGNED"
   "$LINUX_BASH" "$APKSIGNER" verify --verbose "$SIGNED"
   require_file "$SIGNED"
 }
