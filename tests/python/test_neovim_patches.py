@@ -73,7 +73,8 @@ endif()
         self.assertIn("LUA_INCLUDE_DIR=${DEPS_INSTALL_DIR}/include", luv)
         self.assertIn("LIBUV_LIBRARIES=${DEPS_INSTALL_DIR}/lib/libuv.a", luv)
         self.assertIn("add_library(nlua0 MODULE EXCLUDE_FROM_ALL)", nvim)
-        self.assertNotIn("add_library(nlua0 MODULE)\n", nvim)
+        self.assertEqual(nvim.splitlines().count("add_library(nlua0 MODULE)"), 1)
+        self.assertIn("else()", nvim)
 
     def test_series_fails_closed_on_unexpected_upstream_source(self) -> None:
         write(self.source / "cmake/Deps.cmake", "# unexpected upstream change\n")
