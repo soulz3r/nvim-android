@@ -10,6 +10,8 @@ local keys = {
   "TMPDIR",
   "PATH",
   "SHELL",
+  "TERMUX_APP__DATA_DIR",
+  "TERMUX_APP__LEGACY_DATA_DIR",
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
 }
