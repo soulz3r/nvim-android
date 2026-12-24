@@ -77,8 +77,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Keep the full editor grid available for Neovim's native intro.
+        // NvimInputView opens the system IME on the first user interaction.
         getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
 
         FrameLayout root = new FrameLayout(this);
@@ -674,7 +676,6 @@ public final class MainActivity extends Activity {
                             pendingOpenPath = null;
                         }
                         startClipboardIntegration(clipboard);
-                        showSystemKeyboard();
                         mainHandler.post(this::promptForSharedStorageAccess);
                     } else {
                         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
@@ -715,19 +716,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showSystemKeyboard() {
-        if (inputView == null) {
-            return;
-        }
-        inputView.post(() -> {
-            InputMethodManager manager = (InputMethodManager)
-                    getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (manager != null) {
-                manager.showSoftInput(inputView, InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-    }
-
     @Override
     public void onBackPressed() {
         if (nvimStarted && inputView != null) {
@@ -753,20 +741,8 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (nvimStarted && nvimUiAttached) {
             nativeUiFocus(hasFocus);
-            if (hasFocus) {
-                showSystemKeyboard();
-            }
         }
     }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (nvimStarted) {
-            showSystemKeyboard();
-        }
-    }
-
 
     private void promptForSharedStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
