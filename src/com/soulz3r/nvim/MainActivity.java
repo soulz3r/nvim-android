@@ -1,6 +1,8 @@
 package com.soulz3r.nvim;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -32,6 +34,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 public final class MainActivity extends Activity {
     private static final String RUNTIME_VERSION = "neovim-0.13.0";
 
@@ -52,9 +57,15 @@ public final class MainActivity extends Activity {
     private Uri currentDocumentUri;
     private File currentDocumentFile;
     private FileObserver documentObserver;
+    private File clipboardDirectory;
+    private FileObserver clipboardObserver;
+    private ClipboardManager clipboardManager;
+    private ClipboardManager.OnPrimaryClipChangedListener clipboardListener;
+    private String lastClipboardText;
     private String pendingOpenPath;
 
-    private native String nativeStart(String executable, String runtime, String homeDirectory);
+    private native String nativeStart(String executable, String runtime,
+                                      String homeDirectory, String clipboardDirectory);
     private native boolean nativeUiAttach(int columns, int rows);
     private native void nativeUiFocus(boolean gained);
     private native boolean nativeInput(String input);
@@ -124,6 +135,8 @@ public final class MainActivity extends Activity {
 
         addActionButton(keys, "Open", this::openDocument);
         addActionButton(keys, "Save", this::saveDocument);
+        addActionButton(keys, "Copy", this::copySelectionToClipboard);
+        addActionButton(keys, "Paste", this::pasteClipboard);
         addKeyButton(keys, "Esc", "<Esc>");
         addKeyButton(keys, "Tab", "<Tab>");
         addModifierButton(keys, "Ctrl", true);
@@ -142,6 +155,160 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return scroll;
+    }
+
+    private void startClipboardIntegration(File directory) {
+        clipboardDirectory = directory;
+        clipboardManager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboardManager == null) {
+            return;
+        }
+
+        clipboardObserver = new FileObserver(directory.getAbsolutePath(),
+                FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO
+                        | FileObserver.CREATE | FileObserver.MODIFY) {
+            @Override
+            public void onEvent(int event, String path) {
+                if (path == null || "clipboard-out.json".equals(path)) {
+                    mainHandler.removeCallbacks(publishClipboardRunnable);
+                    mainHandler.postDelayed(publishClipboardRunnable, 120L);
+                }
+            }
+        };
+        clipboardObserver.startWatching();
+
+        clipboardListener = this::updateClipboardInput;
+        clipboardManager.addPrimaryClipChangedListener(clipboardListener);
+        updateClipboardInput();
+    }
+
+    private final Runnable publishClipboardRunnable = this::publishClipboardToAndroid;
+
+    private String readAndroidClipboardText() {
+        if (clipboardManager == null || !clipboardManager.hasPrimaryClip()) {
+            return "";
+        }
+        ClipData clip = clipboardManager.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return "";
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        return text == null ? "" : text.toString();
+    }
+
+    private void updateClipboardInput() {
+        if (clipboardDirectory == null) {
+            return;
+        }
+        String text = readAndroidClipboardText().replace("\r\n", "\n");
+        if (text.equals(lastClipboardText)) {
+            return;
+        }
+        lastClipboardText = text;
+        writeClipboardInput(clipboardDirectory, text);
+    }
+
+    private void writeClipboardInput(File directory, String text) {
+        try {
+            JSONArray lines = new JSONArray();
+            for (String line : text.split("\n", -1)) {
+                lines.put(line);
+            }
+            JSONObject value = new JSONObject();
+            value.put("lines", lines);
+            value.put("regtype", "v");
+
+            File temporary = new File(directory, "clipboard-in.json.tmp");
+            File destination = new File(directory, "clipboard-in.json");
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                output.write(value.toString().getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+            if (destination.exists() && !destination.delete()) {
+                throw new IOException("Could not replace clipboard input file");
+            }
+            if (!temporary.renameTo(destination)) {
+                throw new IOException("Could not commit clipboard input file");
+            }
+        } catch (Exception error) {
+            if (!destroyed) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Clipboard sync failed: " + error.getMessage(),
+                        Toast.LENGTH_SHORT).show());
+            }
+        }
+    }
+
+    private void publishClipboardToAndroid() {
+        File directory = clipboardDirectory;
+        if (directory == null || clipboardManager == null || destroyed) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                File outputFile = new File(directory, "clipboard-out.json");
+                if (!outputFile.isFile()) {
+                    return;
+                }
+                byte[] bytes;
+                try (InputStream input = new FileInputStream(outputFile)) {
+                    java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    int count;
+                    while ((count = input.read(chunk)) != -1) {
+                        buffer.write(chunk, 0, count);
+                    }
+                    bytes = buffer.toByteArray();
+                }
+                JSONObject value = new JSONObject(
+                        new String(bytes, StandardCharsets.UTF_8));
+                JSONArray lines = value.optJSONArray("lines");
+                StringBuilder text = new StringBuilder();
+                if (lines != null) {
+                    for (int index = 0; index < lines.length(); index++) {
+                        if (index > 0) {
+                            text.append('\n');
+                        }
+                        text.append(lines.optString(index, ""));
+                    }
+                }
+                String regtype = value.optString("regtype", "v");
+                if ("V".equals(regtype) && text.length() > 0) {
+                    text.append('\n');
+                }
+                String clipboardText = text.toString();
+                runOnUiThread(() -> {
+                    if (destroyed || clipboardManager == null) {
+                        return;
+                    }
+                    String current = readAndroidClipboardText();
+                    if (!clipboardText.equals(current)) {
+                        lastClipboardText = clipboardText;
+                        clipboardManager.setPrimaryClip(
+                                ClipData.newPlainText("Neovim", clipboardText));
+                    }
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (!destroyed) {
+                        Toast.makeText(this, "Could not read Neovim clipboard: "
+                                + error.getMessage(), Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        }, "clipboard-publish").start();
+    }
+
+    private void copySelectionToClipboard() {
+        if (nvimStarted && inputView != null) {
+            inputView.copyToClipboard();
+        }
+    }
+
+    private void pasteClipboard() {
+        if (nvimStarted && inputView != null) {
+            inputView.pasteFromClipboard();
+        }
     }
 
     private void addActionButton(LinearLayout parent, String label, Runnable action) {
@@ -422,12 +589,20 @@ public final class MainActivity extends Activity {
                 File data = new File(home, ".local/share");
                 File state = new File(home, ".local/state");
                 File cache = new File(home, ".cache");
+                File clipboard = new File(home, ".local/share/nvim-android/clipboard");
                 if ((!home.exists() && !home.mkdirs())
                         || (!config.exists() && !config.mkdirs())
                         || (!data.exists() && !data.mkdirs())
                         || (!state.exists() && !state.mkdirs())
-                        || (!cache.exists() && !cache.mkdirs())) {
+                        || (!cache.exists() && !cache.mkdirs())
+                        || (!clipboard.exists() && !clipboard.mkdirs())) {
                     throw new IOException("Could not create Neovim's private home directories");
+                }
+                copyAssetFile("neovim/clipboard.lua",
+                        new File(clipboard, "provider.lua"));
+                File clipboardInput = new File(clipboard, "clipboard-in.json");
+                if (!clipboardInput.isFile()) {
+                    writeClipboardInput(clipboard, "");
                 }
 
                 File executable = new File(
@@ -445,7 +620,8 @@ public final class MainActivity extends Activity {
                     result = nativeStart(
                             executable.getAbsolutePath(),
                             runtime.getAbsolutePath(),
-                            home.getAbsolutePath());
+                            home.getAbsolutePath(),
+                            clipboard.getAbsolutePath());
                 }
 
                 runOnUiThread(() -> {
@@ -462,6 +638,7 @@ public final class MainActivity extends Activity {
                             openPathInNeovim(pendingOpenPath);
                             pendingOpenPath = null;
                         }
+                        startClipboardIntegration(clipboard);
                         nativeUiFocus(hasWindowFocus());
                         showSystemKeyboard();
                     } else {
@@ -721,6 +898,15 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         mainHandler.removeCallbacks(syncDocumentRunnable);
+        mainHandler.removeCallbacks(publishClipboardRunnable);
+        if (clipboardObserver != null) {
+            clipboardObserver.stopWatching();
+            clipboardObserver = null;
+        }
+        if (clipboardManager != null && clipboardListener != null) {
+            clipboardManager.removePrimaryClipChangedListener(clipboardListener);
+            clipboardListener = null;
+        }
         if (documentObserver != null) {
             documentObserver.stopWatching();
             documentObserver = null;

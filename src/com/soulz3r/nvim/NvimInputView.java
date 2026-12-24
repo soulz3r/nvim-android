@@ -231,6 +231,20 @@ public final class NvimInputView extends View {
         return altModifier;
     }
 
+    public boolean copyToClipboard() {
+        if (currentMode.startsWith("v") || currentMode.startsWith("s")) {
+            return send("y");
+        }
+        return send("yy");
+    }
+
+    public boolean pasteFromClipboard() {
+        if (currentMode.startsWith("i") || currentMode.startsWith("c")) {
+            return send("<C-r>+");
+        }
+        return send("\"+p");
+    }
+
     public boolean sendToolbarKey(String key) {
         if (key == null || key.isEmpty()) {
             return false;
