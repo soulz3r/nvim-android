@@ -666,7 +666,7 @@ public final class MainActivity extends Activity {
                         inputView.setMouseSink(this::nativeMouse);
                         inputView.requestFocus();
                         inputView.sendCommand(
-                                "lua if vim.o.mouse == '' then vim.o.mouse = 'a' end");
+                                "lua local info = vim.api.nvim_get_option_info2('mouse', { scope = 'global' }); if not info.was_set then vim.o.mouse = 'a' end");
                         if (pendingOpenPath != null) {
                             openPathInNeovim(pendingOpenPath);
                             pendingOpenPath = null;
