@@ -239,6 +239,22 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void writeClipboardInputPayload(File directory, byte[] payload)
+            throws IOException {
+        File temporary = new File(directory, "clipboard-in.json.tmp");
+        File destination = new File(directory, "clipboard-in.json");
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(payload);
+            output.getFD().sync();
+        }
+        if (!temporary.renameTo(destination)) {
+            if (!destination.exists() || !destination.delete()
+                    || !temporary.renameTo(destination)) {
+                throw new IOException("Could not update Neovim clipboard input");
+            }
+        }
+    }
+
     private void publishClipboardToAndroid() {
         File directory = clipboardDirectory;
         if (directory == null || clipboardManager == null || destroyed) {
@@ -262,6 +278,7 @@ public final class MainActivity extends Activity {
                 }
                 JSONObject value = new JSONObject(
                         new String(bytes, StandardCharsets.UTF_8));
+                writeClipboardInputPayload(directory, bytes);
                 JSONArray lines = value.optJSONArray("lines");
                 StringBuilder text = new StringBuilder();
                 if (lines != null) {
