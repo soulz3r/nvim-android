@@ -5,16 +5,18 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.InputType;
-import android.view.Gravity;
+import android.view.ActionMode;
+import android.view.ContextMenu;
 import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.widget.PopupMenu;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -46,6 +48,20 @@ public final class NvimInputView extends View {
         boolean send(String button, String action, String modifiers,
                      int grid, int row, int column);
     }
+
+    public interface ShareSink {
+        void shareClipboard(String title);
+    }
+
+    private static final int ACTION_COPY = 1;
+    private static final int ACTION_PASTE = 2;
+    private static final int ACTION_MORE = 3;
+
+    private static final int CONTEXT_SELECT_ALL = 11;
+    private static final int CONTEXT_CUT = 12;
+    private static final int CONTEXT_COPY_MESSAGES = 13;
+    private static final int CONTEXT_SHARE_SELECTED = 14;
+    private static final int CONTEXT_SHARE_MESSAGES = 15;
 
     private static final int DEFAULT_FG = Color.rgb(216, 222, 233);
     private static final int DEFAULT_BG = Color.rgb(23, 27, 34);
@@ -137,6 +153,10 @@ public final class NvimInputView extends View {
     private InputSink inputSink;
     private UiSizeSink uiSizeSink;
     private MouseSink mouseSink;
+    private ShareSink shareSink;
+    private ActionMode selectionActionMode;
+    private float contextAnchorX;
+    private float contextAnchorY;
     private boolean touchPressed;
     private boolean touchScrolling;
     private boolean touchMousePressed;
@@ -214,6 +234,19 @@ public final class NvimInputView extends View {
         setFocusable(true);
         setFocusableInTouchMode(true);
         setClickable(true);
+        setLongClickable(true);
+        setOnCreateContextMenuListener((menu, view, menuInfo) -> {
+            menu.add(Menu.NONE, CONTEXT_SELECT_ALL, Menu.NONE, "Select all")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_CUT, Menu.NONE, "Cut")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_COPY_MESSAGES, Menu.NONE, "Copy :messages")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SHARE_SELECTED, Menu.NONE, "Share selected text")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+            menu.add(Menu.NONE, CONTEXT_SHARE_MESSAGES, Menu.NONE, "Share :messages")
+                    .setOnMenuItemClickListener(this::handleTouchContextMenuItem);
+        });
         setBackgroundColor(DEFAULT_BG);
 
         textPaint.setColor(DEFAULT_FG);
@@ -246,6 +279,10 @@ public final class NvimInputView extends View {
 
     public void setMouseSink(MouseSink sink) {
         mouseSink = sink;
+    }
+
+    public void setShareSink(ShareSink sink) {
+        shareSink = sink;
     }
 
     private void sendMouse(String action, float x, float y) {
@@ -1581,29 +1618,127 @@ public final class NvimInputView extends View {
     }
 
     private void showTouchContextMenu(float x, float y) {
-        PopupMenu menu = new PopupMenu(getContext(), this);
-        menu.setGravity(Gravity.TOP | Gravity.START);
+        contextAnchorX = Math.max(0f, Math.min(x, Math.max(0f, getWidth() - 1f)));
+        contextAnchorY = Math.max(0f, Math.min(y, Math.max(0f, getHeight() - 1f)));
 
-        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Copy");
-        menu.getMenu().add(Menu.NONE, 2, Menu.NONE, "Cut");
-        menu.getMenu().add(Menu.NONE, 3, Menu.NONE, "Paste");
-        menu.getMenu().add(Menu.NONE, 4, Menu.NONE, "Select all");
+        if (selectionActionMode != null) {
+            selectionActionMode.finish();
+            selectionActionMode = null;
+        }
 
-        menu.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1:
-                    return send("\"+y");
-                case 2:
-                    return send("\"+d");
-                case 3:
-                    return send("\"+p");
-                case 4:
-                    return send("<Esc>ggVG");
-                default:
-                    return false;
+        ActionMode.Callback2 callback = new ActionMode.Callback2() {
+            @Override
+            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                int show = MenuItem.SHOW_AS_ACTION_IF_ROOM
+                        | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
+                menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, "Copy").setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, "Paste").setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, "More")
+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+                return true;
             }
-        });
-        menu.show();
+
+            @Override
+            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                return false;
+            }
+
+            @Override
+            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                switch (item.getItemId()) {
+                    case ACTION_COPY: {
+                        boolean copied = send("\"+y");
+                        mode.finish();
+                        return copied;
+                    }
+                    case ACTION_PASTE: {
+                        boolean pasted = send("\"+p");
+                        mode.finish();
+                        return pasted;
+                    }
+                    case ACTION_MORE:
+                        mode.finish();
+                        postDelayed(() -> showContextMenu(contextAnchorX, contextAnchorY), 80L);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            @Override
+            public void onDestroyActionMode(ActionMode mode) {
+                if (selectionActionMode == mode) {
+                    selectionActionMode = null;
+                }
+            }
+
+            @Override
+            public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+                int left = Math.max(0, Math.min(Math.round(contextAnchorX),
+                        Math.max(0, getWidth() - 1)));
+                int top = Math.max(0, Math.min(Math.round(contextAnchorY),
+                        Math.max(0, getHeight() - 1)));
+                int right = Math.min(getWidth(), left + Math.max(1, Math.round(cellWidth)));
+                int bottom = Math.min(getHeight(), top + Math.max(1, Math.round(cellHeight)));
+                outRect.set(left, top, Math.max(left + 1, right), Math.max(top + 1, bottom));
+            }
+        };
+
+        selectionActionMode = startActionMode(callback, ActionMode.TYPE_FLOATING);
+        if (selectionActionMode == null) {
+            showContextMenu(contextAnchorX, contextAnchorY);
+        }
+    }
+
+    private boolean handleTouchContextMenuItem(MenuItem item) {
+        switch (item.getItemId()) {
+            case CONTEXT_SELECT_ALL: {
+                boolean selected = send("<Esc>ggVG");
+                if (selected) {
+                    // The context menu closes after a choice. Reopen the floating
+                    // actions so Select all can be followed immediately by Copy.
+                    postDelayed(() -> showTouchContextMenu(
+                            contextAnchorX, contextAnchorY), 180L);
+                }
+                return selected;
+            }
+            case CONTEXT_CUT:
+                return send("\"+d");
+            case CONTEXT_COPY_MESSAGES:
+                return copyMessagesToClipboard();
+            case CONTEXT_SHARE_SELECTED:
+                if (!send("\"+y")) {
+                    return false;
+                }
+                shareClipboardAfterCopy("Share selected text");
+                return true;
+            case CONTEXT_SHARE_MESSAGES:
+                if (!copyMessagesToClipboard()) {
+                    return false;
+                }
+                shareClipboardAfterCopy("Share :messages");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private boolean copyMessagesToClipboard() {
+        return sendCommand("lua vim.fn.setreg('+', vim.fn.execute('messages'))");
+    }
+
+    private void shareClipboardAfterCopy(String title) {
+        if (shareSink == null) {
+            return;
+        }
+        // The clipboard provider writes a file which MainActivity observes before
+        // publishing the new text to Android's system clipboard.
+        postDelayed(() -> {
+            ShareSink sink = shareSink;
+            if (sink != null) {
+                sink.shareClipboard(title);
+            }
+        }, 500L);
     }
 
     private boolean handleHardwareKey(KeyEvent event) {
