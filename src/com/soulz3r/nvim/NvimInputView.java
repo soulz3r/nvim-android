@@ -795,9 +795,26 @@ public final class NvimInputView extends View {
             @Override
             public boolean deleteSurroundingText(int beforeLength, int afterLength) {
                 boolean result = super.deleteSurroundingText(beforeLength, afterLength);
-                clearComposingText();
                 if (beforeLength > 0) {
-                    sendKeys("<BS>", beforeLength);
+                    int removedUnits = 0;
+                    if (!composingText.isEmpty()) {
+                        int start = Math.max(0, composingText.length() - beforeLength);
+                        if (start > 0 && start < composingText.length()
+                                && Character.isLowSurrogate(composingText.charAt(start))
+                                && Character.isHighSurrogate(composingText.charAt(start - 1))) {
+                            start--;
+                        }
+                        removedUnits = composingText.length() - start;
+                        int removedCodePoints = composingText.codePointCount(
+                                start, composingText.length());
+                        composingText = composingText.substring(0, start);
+                        if (removedCodePoints > 0) {
+                            sendKeys("<BS>", removedCodePoints);
+                        }
+                    }
+                    if (beforeLength > removedUnits) {
+                        sendKeys("<BS>", beforeLength - removedUnits);
+                    }
                 }
                 if (afterLength > 0) {
                     sendKeys("<Del>", afterLength);
