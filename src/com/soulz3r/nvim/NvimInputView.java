@@ -196,8 +196,13 @@ public final class NvimInputView extends View {
             if (!touchCommandBlock) {
                 send("viw");
             }
-            showTouchContextMenu(touchStartX, touchStartY);
-            longPressToolbarShown = true;
+            /*
+             * Do not start Android ActionMode while the pointer is still down.
+             * Starting contextual action mode can cancel/intercept the active
+             * gesture on some Android versions, which stops our command-block
+             * drag selection and can send the user back to the editor. Keep
+             * ownership of the gesture until ACTION_UP, then show the toolbar.
+             */
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
     };
