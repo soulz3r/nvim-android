@@ -21,7 +21,7 @@ A native Android host for Neovim. The app packages Neovim 0.13.0 for `arm64-v8a`
 - Fits the editor font to the available Android view so the native Neovim intro has at least 50 columns and 21 rows when the display permits; resizes Neovim's UI when the view changes, including when the soft keyboard appears.
 - Forwards Android window focus changes through Neovim's `nvim_ui_set_focus()` API.
 - Installs the bundled runtime into a staging directory, records its version, and avoids unpacking it again on every launch.
-- Keeps the Android system IME connected to the editor but does not force it open at launch. The Neovim intro is shown first; the first touch opens the keyboard. Android window-focus changes are forwarded to Neovim, and the first Android Back press maps to Escape while a deliberate second press exits the app.
+- Keeps the Android system IME connected to the editor but does not force it open at launch. The Neovim intro is shown first; the first ordinary tap opens the keyboard. Android window-focus changes are forwarded to Neovim, and the first Android Back press maps to Escape while a deliberate second press exits the app.
 - Builds, aligns, signs and verifies the APK, then starts a local HTTP download server.
 
 ## Current UI scope
