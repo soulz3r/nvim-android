@@ -178,6 +178,7 @@ public final class NvimInputView extends View {
     private boolean selectionContextIsCommandBlock;
     private boolean longPressTriggered;
     private boolean longPressMoved;
+    private boolean longPressToolbarShown;
     private boolean mouseEnabled = true;
     private float touchStartX;
     private float touchStartY;
@@ -191,6 +192,12 @@ public final class NvimInputView extends View {
                 touchMousePressed = true;
             }
             longPressTriggered = true;
+            selectionContextIsCommandBlock = touchCommandBlock;
+            if (!touchCommandBlock) {
+                send("viw");
+            }
+            showTouchContextMenu(touchStartX, touchStartY);
+            longPressToolbarShown = true;
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
     };
@@ -1736,7 +1743,7 @@ public final class NvimInputView extends View {
             }
         };
 
-        selectionActionMode = startActionMode(callback, ActionMode.TYPE_FLOATING);
+        selectionActionMode = startActionMode(callback, ActionMode.TYPE_PRIMARY);
         if (selectionActionMode == null) {
             showContextMenu(contextAnchorX, contextAnchorY);
         }
@@ -2254,6 +2261,7 @@ public final class NvimInputView extends View {
                 selectionContextIsCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
+                longPressToolbarShown = false;
                 touchStartX = event.getX();
                 touchStartY = event.getY();
                 touchLastY = touchStartY;
@@ -2329,7 +2337,7 @@ public final class NvimInputView extends View {
                         sendMouse("release", event.getX(), event.getY());
                     }
                 }
-                if (openContextMenu) {
+                if (openContextMenu && !longPressToolbarShown) {
                     selectionContextIsCommandBlock = touchCommandBlock;
                     if (!longPressMoved && !touchCommandBlock) {
                         send("viw");
@@ -2342,6 +2350,7 @@ public final class NvimInputView extends View {
                 touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
+                longPressToolbarShown = false;
                 InputMethodManager manager = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (manager != null) {
@@ -2360,6 +2369,7 @@ public final class NvimInputView extends View {
                 touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
+                longPressToolbarShown = false;
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
                 removeCallbacks(longPressRunnable);
@@ -2372,6 +2382,7 @@ public final class NvimInputView extends View {
                 touchCommandBlock = false;
                 longPressTriggered = false;
                 longPressMoved = false;
+                longPressToolbarShown = false;
                 return true;
             default:
                 return true;
