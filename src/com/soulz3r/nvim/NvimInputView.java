@@ -1068,7 +1068,8 @@ public final class NvimInputView extends View {
                 popupItems.size() - visibleCount));
         float padding = Math.max(4f, cellWidth * 0.35f);
         float maxTextWidth = 0f;
-        for (CompletionItem item : popupItems) {
+        for (int visible = 0; visible < visibleCount; visible++) {
+            CompletionItem item = popupItems.get(popupFirstVisible + visible);
             String line = item.word;
             if (!item.kind.isEmpty()) {
                 line += "  " + item.kind;
