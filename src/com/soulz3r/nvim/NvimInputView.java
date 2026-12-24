@@ -2427,10 +2427,9 @@ public final class NvimInputView extends View {
                     updateCommandBlockSelectionFocus(event.getX(), event.getY());
                 } else if (state == TouchGestureController.State.EDITOR_MOUSE
                         || state == TouchGestureController.State.EDITOR_SELECT) {
-                    if (state == TouchGestureController.State.EDITOR_SELECT && moved) {
+                    if (state == TouchGestureController.State.EDITOR_MOUSE
+                            || (state == TouchGestureController.State.EDITOR_SELECT && moved)) {
                         sendMouse("drag", event.getX(), event.getY());
-                    } else if (state == TouchGestureController.State.PENDING) {
-                        sendMouse("press", event.getX(), event.getY());
                     }
                     sendMouse("release", event.getX(), event.getY());
                 } else if (state == TouchGestureController.State.PENDING) {
