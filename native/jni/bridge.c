@@ -216,10 +216,12 @@ static int send_ui_attach_locked(int columns, int rows) {
   message[p++] = 0x93; /* [width, height, options] */
   p += pack_uint(message + p, (uint32_t)columns);
   p += pack_uint(message + p, (uint32_t)rows);
-  message[p++] = 0x82; /* {rgb: true, ext_linegrid: true} */
+  message[p++] = 0x83; /* {rgb: true, ext_linegrid: true, ext_multigrid: true} */
   p += pack_string(message + p, "rgb", 3);
   message[p++] = 0xc3;
   p += pack_string(message + p, "ext_linegrid", 12);
+  message[p++] = 0xc3;
+  p += pack_string(message + p, "ext_multigrid", 13);
   message[p++] = 0xc3;
   return write_all(nvim_stdin, message, p);
 }
