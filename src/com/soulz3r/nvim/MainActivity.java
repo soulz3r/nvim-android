@@ -371,6 +371,10 @@ public final class MainActivity extends Activity {
                     }, "document-import-cleanup").start();
                     return;
                 }
+                if (currentDocumentWritable) {
+                    mainHandler.removeCallbacks(syncDocumentRunnable);
+                    syncDocumentToUri();
+                }
                 currentDocumentUri = uri;
                 currentDocumentFile = localFile;
                 currentDocumentWritable = writable;
@@ -378,9 +382,7 @@ public final class MainActivity extends Activity {
                         .putString("document_uri", uri.toString())
                         .putString("document_path", localFile.getAbsolutePath())
                         .apply();
-                if (writable) {
-                    watchDocumentFile();
-                }
+                watchDocumentFile();
                 if (!writable) {
                     Toast.makeText(this,
                             "Opened a read-only document copy. Changes cannot be saved to its source.",
@@ -449,9 +451,7 @@ public final class MainActivity extends Activity {
         currentDocumentFile = file;
         currentDocumentWritable = hasRead && hasWrite;
         pendingOpenPath = file.getAbsolutePath();
-        if (currentDocumentWritable) {
-            watchDocumentFile();
-        }
+        watchDocumentFile();
         if (!currentDocumentWritable) {
             Toast.makeText(this,
                     "Restored the local document copy; its original provider is not writable.",
@@ -472,7 +472,7 @@ public final class MainActivity extends Activity {
             documentObserver.stopWatching();
             documentObserver = null;
         }
-        if (currentDocumentFile == null) {
+        if (!currentDocumentWritable || currentDocumentFile == null) {
             return;
         }
         File parent = currentDocumentFile.getParentFile();
