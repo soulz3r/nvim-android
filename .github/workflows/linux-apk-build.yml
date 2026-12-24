@@ -4,10 +4,11 @@ on:
   push:
     branches:
       - main
-      - v0.0.2
+      - v0.0.3
   pull_request:
     branches:
       - main
+      - v0.0.3
   workflow_dispatch:
 
 permissions:
@@ -90,7 +91,7 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: nvim-android-0.0.2-linux
-          path: build/nvim-android-0.0.2.apk
+          name: nvim-android-0.0.3-linux
+          path: build/nvim-android-0.0.3.apk
           if-no-files-found: error
           retention-days: 14
