@@ -8,8 +8,10 @@ if [[ -n "${ANDROID_NDK_HOME:-}" ]]; then
   ANDROID_NDK_HOME="$ANDROID_NDK_HOME"
 elif [[ "$HOST_OS" == "FreeBSD" ]]; then
   ANDROID_NDK_HOME="$ANDROID_HOME/ndk/android-ndk-r27c"
-else
+elif [[ -d "$ANDROID_HOME/ndk/27.2.12479018" ]]; then
   ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+else
+  ANDROID_NDK_HOME="$ANDROID_HOME/ndk/android-ndk-r27c"
 fi
 if [[ -n "${ANDROID_BUILD_TOOLS:-}" ]]; then
   BUILD_TOOLS="$ANDROID_BUILD_TOOLS"
@@ -234,20 +236,6 @@ os.execv("/usr/bin/sed", ["sed", *args])
 PY
     chmod 755 "$BUILD/host-tools/sed"
   fi
-
-  mkdir -p "$BUILD/host-tools"
-  cat > "$BUILD/host-tools/sed" <<'PY'
-#!/usr/bin/env python3
-import os
-import sys
-
-# BSD sed requires an explicit backup suffix after -i; GNU sed does not.
-args = []
-for arg in sys.argv[1:]:
-    args.extend(["-i", ""] if arg == "-i" else [arg])
-os.execv("/usr/bin/sed", ["sed", *args])
-PY
-  chmod 755 "$BUILD/host-tools/sed"
 
   step "Building Android ARM64 dependencies"
   cmake -S "$NVIM_SRC/cmake.deps" -B "$DEPS_BUILD" -G Ninja \
