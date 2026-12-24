@@ -285,7 +285,7 @@ public final class MainActivity extends Activity {
 
         String action = intent.getAction();
         Uri uri = null;
-        if (Intent.ACTION_VIEW.equals(action)) {
+        if (Intent.ACTION_VIEW.equals(action) || Intent.ACTION_EDIT.equals(action)) {
             uri = intent.getData();
         } else if (Intent.ACTION_SEND.equals(action)) {
             Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -376,7 +376,9 @@ public final class MainActivity extends Activity {
                         .putString("document_uri", uri.toString())
                         .putString("document_path", localFile.getAbsolutePath())
                         .apply();
-                watchDocumentFile();
+                if (writable) {
+                    watchDocumentFile();
+                }
                 if (!writable) {
                     Toast.makeText(this,
                             "Opened a read-only document copy. Changes cannot be saved to its source.",
@@ -445,7 +447,7 @@ public final class MainActivity extends Activity {
         currentDocumentFile = file;
         currentDocumentWritable = hasRead && hasWrite;
         pendingOpenPath = file.getAbsolutePath();
-        if (hasRead) {
+        if (currentDocumentWritable) {
             watchDocumentFile();
         }
         if (!currentDocumentWritable) {
