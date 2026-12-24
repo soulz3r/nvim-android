@@ -748,7 +748,10 @@ public final class NvimInputView extends View {
         int currentHighlight = 0;
         int target = column;
         for (Object value : (List<?>) cellValues) {
-            if (!(value instanceof List) || target >= cells[row].length) {
+            if (target >= cells[row].length) {
+                break;
+            }
+            if (!(value instanceof List)) {
                 continue;
             }
             List<?> cell = (List<?>) value;
@@ -761,8 +764,9 @@ public final class NvimInputView extends View {
             }
             int repeat = cell.size() >= 3 ? asInt(cell.get(2), 1) : 1;
             repeat = Math.max(1, Math.min(repeat, cells[row].length - target));
+            Cell nextCell = new Cell(text, currentHighlight);
             for (int i = 0; i < repeat; i++) {
-                cells[row][target++] = new Cell(text, currentHighlight);
+                cells[row][target++] = nextCell;
             }
         }
     }
