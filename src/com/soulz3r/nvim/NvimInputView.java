@@ -61,6 +61,14 @@ public final class NvimInputView extends View {
 
     private static final Cell BLANK_CELL = new Cell(" ", 0);
 
+    private static final class CursorStyle {
+        String shape = "block";
+        int cellPercentage = 100;
+        int blinkWait;
+        int blinkOn;
+        int blinkOff;
+    }
+
     private static final class Highlight {
         int foreground = DEFAULT_FG;
         int background = DEFAULT_BG;
@@ -79,6 +87,7 @@ public final class NvimInputView extends View {
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Map<Integer, Highlight> highlights = new HashMap<>();
+    private final Map<Integer, CursorStyle> cursorStyles = new HashMap<>();
     private final Map<Integer, Cell[][]> grids = new HashMap<>();
     private final Object parserLock = new Object();
 
@@ -106,6 +115,24 @@ public final class NvimInputView extends View {
     private int cursorGrid = 1;
     private int cursorColumn;
     private int cursorRow;
+    private int currentModeIndex;
+    private boolean cursorStyleEnabled;
+    private boolean cursorVisible = true;
+    private final Runnable cursorBlinkRunnable = new Runnable() {
+        @Override
+        public void run() {
+            CursorStyle style = cursorStyles.get(currentModeIndex);
+            if (!cursorStyleEnabled || style == null
+                    || style.blinkOn <= 0 || style.blinkOff <= 0) {
+                cursorVisible = true;
+                invalidate();
+                return;
+            }
+            cursorVisible = !cursorVisible;
+            invalidate();
+            postDelayed(this, cursorVisible ? style.blinkOn : style.blinkOff);
+        }
+    };
     private int defaultForeground = DEFAULT_FG;
     private int defaultBackground = DEFAULT_BG;
     private float cellWidth;
@@ -322,6 +349,7 @@ public final class NvimInputView extends View {
                     cursorGrid = asInt(args.get(0), 1);
                     cursorRow = asInt(args.get(1), 0);
                     cursorColumn = asInt(args.get(2), 0);
+                    resetCursorBlink();
                 }
                 break;
             case "default_colors_set":
@@ -335,9 +363,29 @@ public final class NvimInputView extends View {
                     defineHighlight(asInt(args.get(0), 0), args.get(1));
                 }
                 break;
+            case "mode_info_set":
+                if (args.size() >= 2) {
+                    cursorStyleEnabled = asBoolean(args.get(0));
+                    cursorStyles.clear();
+                    if (args.get(1) instanceof List) {
+                        List<?> modes = (List<?>) args.get(1);
+                        for (int index = 0; index < modes.size(); index++) {
+                            Object mode = modes.get(index);
+                            if (mode instanceof Map) {
+                                cursorStyles.put(index, parseCursorStyle((Map<?, ?>) mode));
+                            }
+                        }
+                    }
+                    resetCursorBlink();
+                }
+                break;
             case "mode_change":
                 if (!args.isEmpty() && args.get(0) instanceof String) {
                     currentMode = (String) args.get(0);
+                    if (args.size() >= 2) {
+                        currentModeIndex = Math.max(0, asInt(args.get(1), 0));
+                    }
+                    resetCursorBlink();
                 }
                 break;
             case "grid_destroy":
@@ -451,6 +499,35 @@ public final class NvimInputView extends View {
                 }
             }
         }
+    }
+
+    private CursorStyle parseCursorStyle(Map<?, ?> value) {
+        CursorStyle style = new CursorStyle();
+        Object shape = value.get("cursor_shape");
+        if (shape instanceof String) {
+            String candidate = (String) shape;
+            if ("block".equals(candidate) || "vertical".equals(candidate)
+                    || "horizontal".equals(candidate)) {
+                style.shape = candidate;
+            }
+        }
+        style.cellPercentage = Math.max(1, Math.min(100,
+                asInt(value.get("cell_percentage"), 100)));
+        style.blinkWait = Math.max(0, asInt(value.get("blinkwait"), 0));
+        style.blinkOn = Math.max(0, asInt(value.get("blinkon"), 0));
+        style.blinkOff = Math.max(0, asInt(value.get("blinkoff"), 0));
+        return style;
+    }
+
+    private void resetCursorBlink() {
+        removeCallbacks(cursorBlinkRunnable);
+        cursorVisible = true;
+        CursorStyle style = cursorStyles.get(currentModeIndex);
+        if (cursorStyleEnabled && style != null
+                && style.blinkOn > 0 && style.blinkOff > 0) {
+            postDelayed(cursorBlinkRunnable, style.blinkWait);
+        }
+        invalidate();
     }
 
     private void defineHighlight(int id, Object value) {
@@ -574,7 +651,8 @@ public final class NvimInputView extends View {
         }
 
         Cell[][] cursorCells = grids.get(cursorGrid);
-        if (cursorCells != null && cursorRow >= 0 && cursorRow < cursorCells.length
+        if (cursorVisible && cursorStyleEnabled
+                && cursorCells != null && cursorRow >= 0 && cursorRow < cursorCells.length
                 && cursorColumn >= 0 && cursorColumn < cursorCells[cursorRow].length) {
             Cell cell = cursorCells[cursorRow][cursorColumn];
             Highlight style = highlights.get(cell.highlight);
@@ -589,18 +667,38 @@ public final class NvimInputView extends View {
             }
             float left = cursorColumn * cellWidth;
             float top = cursorRow * cellHeight;
+            CursorStyle cursor = cursorStyles.get(currentModeIndex);
+            String shape = cursor == null ? "block" : cursor.shape;
+            float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
+            float cursorLeft = left;
+            float cursorTop = top;
+            float cursorRight = left + cellWidth;
+            float cursorBottom = top + cellHeight;
+            if ("vertical".equals(shape)) {
+                cursorRight = cursorLeft + Math.max(1f, cellWidth * percentage);
+            } else if ("horizontal".equals(shape)) {
+                cursorTop = cursorBottom - Math.max(1f, cellHeight * percentage);
+            }
             fillPaint.setColor(foreground);
-            canvas.drawRect(new RectF(left, top, left + cellWidth, top + cellHeight), fillPaint);
-            textPaint.setColor(background);
-            textPaint.setFakeBoldText(style != null && style.bold);
-            textPaint.setTextSkewX(0f);
-            if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
-                canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+            canvas.drawRect(new RectF(cursorLeft, cursorTop, cursorRight, cursorBottom), fillPaint);
+            if ("block".equals(shape)) {
+                textPaint.setColor(background);
+                textPaint.setFakeBoldText(style != null && style.bold);
+                textPaint.setTextSkewX(0f);
+                if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+                    canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+                }
             }
         }
 
         textPaint.setFakeBoldText(false);
         textPaint.setTextSkewX(0f);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(cursorBlinkRunnable);
+        super.onDetachedFromWindow();
     }
 
     @Override
