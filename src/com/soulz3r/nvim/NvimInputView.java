@@ -61,6 +61,16 @@ public final class NvimInputView extends View {
 
     private static final Cell BLANK_CELL = new Cell(" ", 0);
 
+    private static final class GridPosition {
+        int row;
+        int column;
+        int zIndex;
+        int compIndex;
+        boolean floating;
+        boolean visible = true;
+        boolean mouseEnabled = true;
+    }
+
     private static final class CursorStyle {
         String shape = "block";
         int cellPercentage = 100;
@@ -89,6 +99,7 @@ public final class NvimInputView extends View {
     private final Map<Integer, Highlight> highlights = new HashMap<>();
     private final Map<Integer, CursorStyle> cursorStyles = new HashMap<>();
     private final Map<Integer, Cell[][]> grids = new HashMap<>();
+    private final Map<Integer, GridPosition> gridPositions = new HashMap<>();
     private final Object parserLock = new Object();
 
     private InputSink inputSink;
@@ -215,23 +226,81 @@ public final class NvimInputView extends View {
     }
 
     private void sendMouse(String action, float x, float y) {
-        if (mouseSink == null || gridColumns < 1 || gridRows < 1
-                || cellWidth <= 0f || cellHeight <= 0f) {
-            return;
-        }
-        int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
-        int row = Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight)));
-        mouseSink.send("left", action, "", 1, row, column);
+        sendMouseAt("left", action, x, y);
     }
 
     private void sendMouseWheel(String direction, float x, float y) {
+        sendMouseAt("wheel", direction, x, y);
+    }
+
+    private void sendMouseAt(String button, String action, float x, float y) {
         if (mouseSink == null || gridColumns < 1 || gridRows < 1
                 || cellWidth <= 0f || cellHeight <= 0f) {
             return;
         }
-        int column = Math.max(0, Math.min(gridColumns - 1, (int) (x / cellWidth)));
-        int row = Math.max(0, Math.min(gridRows - 1, (int) (y / cellHeight)));
-        mouseSink.send("wheel", direction, "", 1, row, column);
+
+        int screenColumn = (int) (x / cellWidth);
+        int screenRow = (int) (y / cellHeight);
+        if (screenColumn < 0 || screenRow < 0) {
+            return;
+        }
+
+        List<Integer> order = orderedGridIds();
+        for (int index = order.size() - 1; index >= 0; index--) {
+            int grid = order.get(index);
+            GridPosition position = gridPositions.get(grid);
+            Cell[][] cells = grids.get(grid);
+            if (position == null || !position.visible || !position.mouseEnabled
+                    || cells == null || cells.length == 0) {
+                continue;
+            }
+            int row = screenRow - position.row;
+            int column = screenColumn - position.column;
+            if (row >= 0 && row < cells.length
+                    && column >= 0 && column < cells[row].length) {
+                mouseSink.send(button, action, "", grid, row, column);
+                return;
+            }
+        }
+
+        if (screenRow < gridRows && screenColumn < gridColumns) {
+            mouseSink.send(button, action, "", 1, screenRow, screenColumn);
+        }
+    }
+
+    private List<Integer> orderedGridIds() {
+        List<Integer> order = new ArrayList<>(gridPositions.keySet());
+        order.sort((left, right) -> {
+            GridPosition a = gridPositions.get(left);
+            GridPosition b = gridPositions.get(right);
+            if (a == null || b == null) {
+                return a == null ? (b == null ? 0 : -1) : 1;
+            }
+            if (a.floating != b.floating) {
+                return a.floating ? 1 : -1;
+            }
+            if (a.floating) {
+                int byComposition = Integer.compare(a.compIndex, b.compIndex);
+                if (byComposition != 0) {
+                    return byComposition;
+                }
+                int byZ = Integer.compare(a.zIndex, b.zIndex);
+                if (byZ != 0) {
+                    return byZ;
+                }
+            } else {
+                int byRow = Integer.compare(a.row, b.row);
+                if (byRow != 0) {
+                    return byRow;
+                }
+                int byColumn = Integer.compare(a.column, b.column);
+                if (byColumn != 0) {
+                    return byColumn;
+                }
+            }
+            return Integer.compare(left, right);
+        });
+        return order;
     }
 
     /** Called from the JNI reader thread. Parsing and drawing happen on UI thread. */
@@ -429,10 +498,75 @@ public final class NvimInputView extends View {
                     resetCursorBlink();
                 }
                 break;
+            case "win_pos":
+                if (args.size() >= 6) {
+                    int grid = asInt(args.get(0), -1);
+                    GridPosition position = gridPositions.computeIfAbsent(
+                            grid, ignored -> new GridPosition());
+                    position.row = asInt(args.get(2), 0);
+                    position.column = asInt(args.get(3), 0);
+                    position.floating = false;
+                    position.visible = true;
+                    position.mouseEnabled = true;
+                }
+                break;
+            case "win_float_pos":
+                if (args.size() >= 11) {
+                    int grid = asInt(args.get(0), -1);
+                    GridPosition position = gridPositions.computeIfAbsent(
+                            grid, ignored -> new GridPosition());
+                    position.mouseEnabled = asBoolean(args.get(6));
+                    position.zIndex = asInt(args.get(7), 0);
+                    position.compIndex = asInt(args.get(8), 0);
+                    position.row = asInt(args.get(9), 0);
+                    position.column = asInt(args.get(10), 0);
+                    position.floating = true;
+                    position.visible = true;
+                }
+                break;
+            case "msg_set_pos":
+                if (args.size() >= 6) {
+                    int grid = asInt(args.get(0), -1);
+                    GridPosition position = gridPositions.computeIfAbsent(
+                            grid, ignored -> new GridPosition());
+                    position.row = asInt(args.get(1), 0);
+                    position.column = 0;
+                    position.zIndex = asInt(args.get(4), 200);
+                    position.compIndex = asInt(args.get(5), 0);
+                    position.floating = true;
+                    position.visible = true;
+                    position.mouseEnabled = false;
+                }
+                break;
+            case "win_hide":
+                if (!args.isEmpty()) {
+                    GridPosition position = gridPositions.get(asInt(args.get(0), -1));
+                    if (position != null) {
+                        position.visible = false;
+                    }
+                }
+                break;
+            case "win_close":
+                if (!args.isEmpty()) {
+                    GridPosition position = gridPositions.get(asInt(args.get(0), -1));
+                    if (position != null) {
+                        position.visible = false;
+                    }
+                }
+                break;
+            case "win_external_pos":
+                if (!args.isEmpty()) {
+                    GridPosition position = gridPositions.get(asInt(args.get(0), -1));
+                    if (position != null) {
+                        position.visible = false;
+                    }
+                }
+                break;
             case "grid_destroy":
                 if (!args.isEmpty()) {
                     int grid = asInt(args.get(0), -1);
                     grids.remove(grid);
+                    gridPositions.remove(grid);
                     if (grid == 1) {
                         gridColumns = 0;
                         gridRows = 0;
@@ -641,15 +775,35 @@ public final class NvimInputView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.drawColor(defaultBackground);
-        Cell[][] cells = grids.get(1);
-        if (cells == null) {
+
+        drawGrid(canvas, 1, 0, 0, false);
+        for (int grid : orderedGridIds()) {
+            GridPosition position = gridPositions.get(grid);
+            if (position != null && position.visible) {
+                drawGrid(canvas, grid, position.column, position.row, true);
+            }
+        }
+        drawCursor(canvas);
+    }
+
+    private void drawGrid(Canvas canvas, int grid, int originColumn,
+                          int originRow, boolean opaqueBackground) {
+        Cell[][] cells = grids.get(grid);
+        if (cells == null || cells.length == 0 || cells[0].length == 0) {
             return;
         }
+
+        float leftEdge = originColumn * cellWidth;
+        float topEdge = originRow * cellHeight;
+        float rightEdge = leftEdge + cells[0].length * cellWidth;
+        float bottomEdge = topEdge + cells.length * cellHeight;
+        int save = canvas.save();
+        canvas.clipRect(leftEdge, topEdge, rightEdge, bottomEdge);
 
         Paint.FontMetrics metrics = textPaint.getFontMetrics();
         baselineOffset = -metrics.ascent;
         for (int row = 0; row < cells.length; row++) {
-            float top = row * cellHeight;
+            float top = (originRow + row) * cellHeight;
             float baseline = top + baselineOffset;
             for (int column = 0; column < cells[row].length; column++) {
                 Cell cell = cells[row][column];
@@ -664,10 +818,8 @@ public final class NvimInputView extends View {
                     background = swap;
                 }
 
-                float left = column * cellWidth;
-                // Wide-glyph continuation cells have no text, but their
-                // highlight background still covers the second cell.
-                if (background != defaultBackground) {
+                float left = (originColumn + column) * cellWidth;
+                if (opaqueBackground || background != defaultBackground) {
                     fillPaint.setColor(background);
                     canvas.drawRect(left, top, left + cellWidth,
                             top + cellHeight, fillPaint);
@@ -690,57 +842,71 @@ public final class NvimInputView extends View {
                 }
             }
         }
-
-        Cell[][] cursorCells = grids.get(cursorGrid);
-        if (cursorVisible && !cursorBusy && cursorCells != null
-                && cursorRow >= 0 && cursorRow < cursorCells.length
-                && cursorColumn >= 0 && cursorColumn < cursorCells[cursorRow].length) {
-            Cell cell = cursorCells[cursorRow][cursorColumn];
-            Highlight style = highlights.get(cell.highlight);
-            int foreground = style != null && style.hasForeground
-                    ? style.foreground : defaultForeground;
-            int background = style != null && style.hasBackground
-                    ? style.background : defaultBackground;
-            if (style != null && style.reverse) {
-                int swap = foreground;
-                foreground = background;
-                background = swap;
-            }
-            float left = cursorColumn * cellWidth;
-            float top = cursorRow * cellHeight;
-            CursorStyle cursor = cursorStyleEnabled
-                    ? cursorStyles.get(currentModeIndex) : null;
-            String shape = cursor == null ? "block" : cursor.shape;
-            float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
-            float cursorLeft = left;
-            float cursorTop = top;
-            float cursorRight = left + cellWidth;
-            float cursorBottom = top + cellHeight;
-            if ("vertical".equals(shape)) {
-                cursorRight = cursorLeft + Math.max(1f, cellWidth * percentage);
-            } else if ("horizontal".equals(shape)) {
-                cursorTop = cursorBottom - Math.max(1f, cellHeight * percentage);
-            }
-            fillPaint.setColor(foreground);
-            canvas.drawRect(new RectF(cursorLeft, cursorTop, cursorRight, cursorBottom), fillPaint);
-            if ("block".equals(shape)) {
-                textPaint.setColor(background);
-                textPaint.setFakeBoldText(style != null && style.bold);
-                textPaint.setTextSkewX(0f);
-                if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
-                    canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
-                }
-            }
-        }
-
         textPaint.setFakeBoldText(false);
         textPaint.setTextSkewX(0f);
+        canvas.restoreToCount(save);
     }
 
-    @Override
-    protected void onDetachedFromWindow() {
-        removeCallbacks(cursorBlinkRunnable);
-        super.onDetachedFromWindow();
+    private void drawCursor(Canvas canvas) {
+        if (!cursorVisible || cursorBusy) {
+            return;
+        }
+        Cell[][] cursorCells = grids.get(cursorGrid);
+        if (cursorCells == null || cursorRow < 0 || cursorRow >= cursorCells.length
+                || cursorColumn < 0 || cursorColumn >= cursorCells[cursorRow].length) {
+            return;
+        }
+
+        int originRow = 0;
+        int originColumn = 0;
+        if (cursorGrid != 1) {
+            GridPosition position = gridPositions.get(cursorGrid);
+            if (position == null || !position.visible) {
+                return;
+            }
+            originRow = position.row;
+            originColumn = position.column;
+        }
+
+        Cell cell = cursorCells[cursorRow][cursorColumn];
+        Highlight style = highlights.get(cell.highlight);
+        int foreground = style != null && style.hasForeground
+                ? style.foreground : defaultForeground;
+        int background = style != null && style.hasBackground
+                ? style.background : defaultBackground;
+        if (style != null && style.reverse) {
+            int swap = foreground;
+            foreground = background;
+            background = swap;
+        }
+
+        float left = (originColumn + cursorColumn) * cellWidth;
+        float top = (originRow + cursorRow) * cellHeight;
+        CursorStyle cursor = cursorStyleEnabled
+                ? cursorStyles.get(currentModeIndex) : null;
+        String shape = cursor == null ? "block" : cursor.shape;
+        float percentage = (cursor == null ? 100 : cursor.cellPercentage) / 100f;
+        float cursorLeft = left;
+        float cursorTop = top;
+        float cursorRight = left + cellWidth;
+        float cursorBottom = top + cellHeight;
+        if ("vertical".equals(shape)) {
+            cursorRight = cursorLeft + Math.max(1f, cellWidth * percentage);
+        } else if ("horizontal".equals(shape)) {
+            cursorTop = cursorBottom - Math.max(1f, cellHeight * percentage);
+        }
+
+        fillPaint.setColor(foreground);
+        canvas.drawRect(new RectF(cursorLeft, cursorTop, cursorRight, cursorBottom), fillPaint);
+        if ("block".equals(shape)) {
+            textPaint.setColor(background);
+            textPaint.setFakeBoldText(style != null && style.bold);
+            textPaint.setTextSkewX(0f);
+            if (cell.text != null && !cell.text.isEmpty() && !" ".equals(cell.text)) {
+                canvas.drawText(cell.text, left, top + baselineOffset, textPaint);
+            }
+            textPaint.setFakeBoldText(false);
+        }
     }
 
     @Override
